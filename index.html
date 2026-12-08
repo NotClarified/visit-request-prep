@@ -14,7 +14,8 @@ label{display:block;font-weight:650}input:not([type=checkbox]),select{display:bl
 input[readonly]{background:#f1f4f2;color:#42564a;border-color:#d4e0d8}button,a.action{font:inherit;cursor:pointer;padding:7px 12px;border-radius:7px;border:1px solid #9bb5a6;background:white;color:var(--ink);text-decoration:none}
 button.primary,a.primary{background:var(--brand);color:white;border-color:var(--brand)}button[aria-pressed=true]{background:var(--brand);color:white}
 .actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}.entry{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}.entry span{flex:1;min-width:145px}.entry strong{display:block}
-fieldset{border:1px solid var(--line);border-radius:8px;margin:12px 0 0;padding:10px}fieldset label{font-weight:500}.item{border-bottom:1px solid var(--line);padding:8px 0}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:12px 0 0;padding:10px}fieldset label{font-weight:500}.fixed-consent{list-style:none;margin:0;padding:0}.fixed-consent span{color:var(--brand);font-weight:700;margin-right:6px}
+.item{border-bottom:1px solid var(--line);padding:8px 0}
 output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-radius:8px;padding:12px}.status{min-height:1.55em}.error{color:#962e22}
 [hidden]{display:none!important}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #2c8162;outline-offset:2px}
 </style>
@@ -79,9 +80,11 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <label>연락처 <input name="phone" type="tel" inputmode="tel" placeholder="01012345678" required></label>
 </div>
 <fieldset><legend>방문객별 동의</legend>
-<label><input name="privacy" type="checkbox" checked> 개인정보 처리방침 동의</label>
-<label><input name="collection" type="checkbox" checked> 개인정보 수집 동의</label>
-<label><input name="safety" type="checkbox" checked> 안전수칙 서약 동의</label>
+<ul class="fixed-consent">
+<li><span aria-hidden="true">✓</span> 개인정보 처리방침 동의</li>
+<li><span aria-hidden="true">✓</span> 개인정보 수집 동의</li>
+<li><span aria-hidden="true">✓</span> 안전수칙 서약 동의</li>
+</ul>
 </fieldset>
 <h3>보안물품</h3>
 <div id="items"></div>
@@ -117,6 +120,7 @@ for (const group of site.children) hostSite.append(group.cloneNode(true));
 const selected = new Set();
 let editingHost = '', editingGuest = '';
 let db = {hosts: [], guests: []};
+const fixedGuestConsents = {privacy:true, collection:true, safety:true};
 const newId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
 
 function message(text, error = false) {
@@ -182,8 +186,8 @@ async function decrypt(fileText,secret) {
   return {data, key:secretKey, salt};
 }
 function replaceDirectory(next) {
-  db = next;
-  directory.saved = next;
+  db = {...next, guests:next.guests.map(guest => ({...guest,...fixedGuestConsents}))};
+  directory.saved = db;
   selected.clear();
   hostForm.reset();
   guestForm.reset();
@@ -327,7 +331,7 @@ byId('migrateDirectory').addEventListener('click',() => {
   try {
     const previous = JSON.parse(localStorage.getItem(legacyKey));
     if (!Array.isArray(previous.hosts) || !Array.isArray(previous.guests)) throw Error();
-    db = previous;
+    db = {...previous, guests:previous.guests.map(guest => ({...guest,...fixedGuestConsents}))};
     selected.clear();
     renderHosts('');
     applyHostCompany();
@@ -455,7 +459,6 @@ function editGuest(guest) {
   editingGuest = guest.id;
   for (const name of ['person','nationality','birth','phone']) field(guestForm, name).value = guest[name];
   field(guestForm, 'birthText').value = guest.birth;
-  for (const name of ['privacy','collection','safety']) field(guestForm, name).checked = guest[name];
   byId('items').replaceChildren();
   guest.items.forEach(addItem);
   field(guestForm, 'person').focus();
@@ -535,7 +538,6 @@ guestForm.addEventListener('reset', () => {
 
 guestForm.addEventListener('submit', event => {
   event.preventDefault();
-  const data = new FormData(guestForm);
   if (!syncBirth(true) || !syncPhone(true)) return;
   const fields = Object.fromEntries(['person','nationality','birth','phone'].map(name => [name, field(guestForm,name).value.trim()]));
   if (!fields.person) return message('방문자명을 입력하세요.', true);
@@ -546,8 +548,7 @@ guestForm.addEventListener('submit', event => {
     Array.from(item.querySelectorAll('input,select'), input => [input.name, input.value.trim()])
   ));
   if (items.some(item => !item.model)) return message('모든 물품의 품명을 입력하세요.', true);
-  const guest = {id: editingGuest || newId(), ...fields, items};
-  for (const name of ['privacy','collection','safety']) guest[name] = data.has(name);
+  const guest = {id: editingGuest || newId(), ...fields, items, ...fixedGuestConsents};
   const guests = editingGuest ? db.guests.map(g => g.id === guest.id ? guest : g) : [...db.guests, guest];
   save({...db, guests}, '방문객을 저장했습니다.');
   if (!editingGuest) selected.add(guest.id);
