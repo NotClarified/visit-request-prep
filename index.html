@@ -24,7 +24,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <section id="sharedDirectory">
 <h2>공유 명부</h2>
 <p>암호를 입력해 GitHub에 게시된 공용 명부를 엽니다. 암호는 이 화면에서만 사용합니다.</p>
-<label>명부 암호 <input id="directoryPassword" type="password" autocomplete="off" placeholder="새 명부는 12자 이상"></label>
+<label>명부 암호 <input id="directoryPassword" type="password" autocomplete="off" placeholder="새 명부는 8자 이상"></label>
 <div class="actions"><button id="openDirectory">공용 명부 불러오기</button><button id="createDirectory">게시용 암호화 파일 만들기</button><button id="lockDirectory">잠그기</button><button id="migrateDirectory" hidden>이 브라우저의 기존 명부 가져오기</button></div>
 <p id="directoryState" role="status">명부가 잠겨 있습니다.</p>
 </section>
@@ -182,8 +182,8 @@ function discardChanges() {
 }
 function getPassword(isNew) {
   const secret = password.value;
-  if (!secret || (isNew && Array.from(secret).length < 12)) {
-    throw new Error(isNew ? '새 명부 암호를 12자 이상 입력하세요.' : '명부 암호를 입력하세요.');
+  if (!secret || (isNew && Array.from(secret).length < 8)) {
+    throw new Error(isNew ? '새 명부 암호를 8자 이상 입력하세요.' : '명부 암호를 입력하세요.');
   }
   return secret;
 }
