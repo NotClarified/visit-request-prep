@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>사업장 방문신청 준비</title>
+<style>
+:root{color-scheme:light;--ink:#17372a;--muted:#4c6458;--line:#d4e0d8;--input:#e6f4e9;--brand:#1d6045}
+*{box-sizing:border-box}body{margin:0;background:#f4f7f4;color:var(--ink);font:15px/1.55 system-ui,"Malgun Gothic",sans-serif}
+main{max-width:1080px;margin:auto;padding:30px 18px 64px}h1{margin:0;font-size:clamp(25px,4vw,39px)}h2{margin:0 0 14px;font-size:21px}h3{margin:14px 0 8px;font-size:16px}p{margin:8px 0;color:var(--muted)}
+section{background:white;border:1px solid var(--line);border-radius:14px;margin-top:18px;padding:20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+label{display:block;font-weight:650}input:not([type=checkbox]),select{display:block;width:100%;margin-top:4px;background:var(--input);border:1px solid #adc9b6;border-radius:7px;padding:9px;color:inherit;font:inherit}
+input[readonly]{background:#f1f4f2;color:#42564a;border-color:#d4e0d8}button,a.action{font:inherit;cursor:pointer;padding:7px 12px;border-radius:7px;border:1px solid #9bb5a6;background:white;color:var(--ink);text-decoration:none}
+button.primary,a.primary{background:var(--brand);color:white;border-color:var(--brand)}button[aria-pressed=true]{background:var(--brand);color:white}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}.entry{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}.entry span{flex:1;min-width:145px}.entry strong{display:block}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:12px 0 0;padding:10px}fieldset label{font-weight:500}.item{border-bottom:1px solid var(--line);padding:8px 0}
+output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-radius:8px;padding:12px}.status{min-height:1.55em}.error{color:#962e22}
+[hidden]{display:none!important}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #2c8162;outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<header><h1>사업장 방문신청 준비</h1><p>사업장과 피방문자를 선택하고, 이번에 방문하는 사람을 O로 표시하세요.</p><p id="storageStatus" role="status" class="status"></p></header>
+<section>
+<h2>신청 정보</h2>
+<div class="grid">
+<label>사업장 <select id="site"><optgroup label="기아"><option>AutoLand화성</option><option>AutoLand광명</option><option>AutoLand광주</option><option>기아 압구정</option></optgroup><optgroup label="현대자동차"><option>현대자동차 울산</option><option>현대자동차 전주</option><option>현대자동차 아산</option></optgroup></select></label>
+<label>저장한 피방문자 <select id="hostChoice"></select></label>
+<label>소속회사 <input id="company" readonly></label>
+<label>회사주소 <input id="address" readonly></label>
+<label>방문 시작일 <input id="start" type="date" required></label>
+<label>방문 종료일 <input id="end" type="date" required></label>
+<label>방문목적 <input id="purpose" list="purposeOptions" required><datalist id="purposeOptions"><option>업무협의</option><option>납품</option><option>공사</option><option>A/S</option><option>품질협의</option><option>회의/교육</option><option>취재/촬영</option><option>노조업무</option><option>재고실사</option><option>품질수정</option></datalist></label>
+<label>면회실 <input id="gate" list="gateOptions" required><datalist id="gateOptions"><option>정문</option><option>남문</option><option>후문</option></datalist></label>
+</div>
+<p id="siteNote">방문목적과 면회실 후보는 화성 화면에서 확인한 값입니다.</p>
+<fieldset><legend>신청 단계 동의</legend>
+<label><input id="terms" type="checkbox" checked> 방문신청 약관 동의</label>
+<label><input id="collection" type="checkbox" checked> 개인정보 수집·이용 동의</label>
+<label><input id="safety" type="checkbox" checked> 방문예약 공지 안전준수 서약</label>
+</fieldset>
+</section>
+<section>
+<h2>사업장별 피방문자 관리</h2>
+<form id="hostForm">
+<div class="grid"><label>사업장 <select name="site" id="hostSite"></select></label><label>방문부서 <input name="department" required></label><label>피방문자 <input name="person" required></label><label>소속회사 <input name="company" required></label><label>회사주소 <input name="address" required></label></div>
+<div class="actions"><button class="primary" type="submit">피방문자 저장</button><button type="reset">입력 초기화</button></div>
+</form>
+<h3>저장된 방문부서와 피방문자</h3>
+<div id="hosts"></div>
+</section>
+<section>
+<h2>방문객 관리</h2>
+<form id="guestForm">
+<div class="grid">
+<label>방문자명 <input name="person" required></label>
+<label>내/외국인 <select name="nationality"><option>내국인</option><option>외국인</option></select></label>
+<label>생년월일 숫자 입력 <input name="birthText" inputmode="numeric" placeholder="20010828 또는 010828"></label>
+<label>생년월일 달력 <input name="birth" type="date"></label>
+<label>연락처 <input name="phone" type="tel" inputmode="tel" placeholder="01000001234 또는 010-0000-1234" required></label>
+</div>
+<fieldset><legend>방문객별 동의</legend>
+<label><input name="privacy" type="checkbox" checked> 개인정보 처리방침 동의</label>
+<label><input name="collection" type="checkbox" checked> 개인정보 수집 동의</label>
+<label><input name="safety" type="checkbox" checked> 안전수칙 서약 동의</label>
+</fieldset>
+<h3>보안물품</h3>
+<div id="items"></div>
+<div class="actions"><button type="button" id="addItem">물품 추가</button><button class="primary" type="submit">방문객 저장</button><button type="reset">입력 초기화</button></div>
+</form>
+<h3>저장한 방문객</h3>
+<p>O는 이번 신청에 포함, X는 제외입니다. 새로 저장한 방문객은 O로 시작합니다.</p>
+<div id="guests"></div>
+</section>
+<section>
+<h2>이번 방문신청 <span id="guestCount"></span></h2>
+<div id="selected" class="summary"></div>
+<div class="actions"><button class="primary" id="review">신청 내용 확인</button><button type="button" id="run">실행 · 공식 예약 열기 ↗</button></div>
+<p>실행을 누르면 입력 내용을 확인하고 공식 예약 사이트를 새 탭에서 엽니다. 공식 사이트에서 신청서를 입력하고 제출하세요.</p>
+<output id="reviewResult" role="status"></output>
+</section>
+</main>
+<template id="itemTemplate"><div class="item"><div class="grid">
+<label>구분 <select name="category"><option>노트북(PC)</option><option>USB</option><option>기타</option></select></label>
+<label>품명(모델명) <input name="model" required></label>
+<label>수량 (EA) <input name="quantity" type="number" min="1" step="1" value="1" required></label>
+<label>시리얼번호 <input name="serial"></label>
+</div><div class="actions"><button type="button">이 물품 삭제</button></div></div></template>
+<script>
+'use strict';
+// 파일을 연 브라우저에 주소록을 저장합니다. 이번 신청 선택은 현재 화면에서만 유지합니다.
+const key = 'hmg-visit-directory-v1';
+const byId = id => document.getElementById(id);
+const hostForm = byId('hostForm'), guestForm = byId('guestForm');
+const site = byId('site'), hostChoice = byId('hostChoice'), status = byId('storageStatus');
+const hostSite = byId('hostSite');
+for (const group of site.children) hostSite.append(group.cloneNode(true));
+const selected = new Set();
+let editingHost = '', editingGuest = '';
+let db = {hosts: [], guests: []};
+const newId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+
+function message(text, error = false) {
+  status.textContent = text;
+  status.classList.toggle('error', error);
+}
+try {
+  const stored = localStorage.getItem(key);
+  if (stored) {
+    const parsed = JSON.parse(stored);
+    if (!Array.isArray(parsed.hosts) || !Array.isArray(parsed.guests)) throw Error();
+    db = parsed;
+  }
+} catch {
+  message('저장 목록을 읽을 수 없습니다. 브라우저의 로컬 저장 설정을 확인하세요.', true);
+}
+function save(next, description) {
+  try {
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    message('브라우저에 저장할 수 없습니다. 변경 사항은 열린 화면에서만 사용할 수 있습니다.', true);
+    db = next;
+    return;
+  }
+  db = next;
+  message(description);
+}
+
+function button(text, action) {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.textContent = text;
+  el.addEventListener('click', action);
+  return el;
+}
+function row(label, detail, ...controls) {
+  const line = document.createElement('div');
+  const words = document.createElement('span');
+  const title = document.createElement('strong');
+  title.textContent = label;
+  words.append(title, detail);
+  line.className = 'entry';
+  line.append(words, ...controls);
+  return line;
+}
+const field = (form, name) => form.elements.namedItem(name);
+const reviewOutput = byId('reviewResult');
+function invalidateReview() { reviewOutput.textContent = ''; }
+
+function renderHosts(preferred = hostChoice.value) {
+  const entries = db.hosts.filter(host => host.site === site.value);
+  hostChoice.replaceChildren(new Option('피방문자 선택', ''));
+  byId('hosts').replaceChildren();
+  for (const host of entries) hostChoice.add(new Option(host.department + ' / ' + host.person, host.id));
+  for (const host of db.hosts) {
+    const detail = [host.site, host.department, host.company, host.address].filter(Boolean).join(' / ');
+    byId('hosts').append(row(host.person, detail,
+      button('수정', () => {
+        editingHost = host.id;
+        hostSite.value = host.site;
+        field(hostForm, 'department').value = host.department;
+        field(hostForm, 'person').value = host.person;
+        field(hostForm, 'company').value = host.company ?? '';
+        field(hostForm, 'address').value = host.address ?? '';
+        field(hostForm, 'department').focus();
+      }),
+      button('삭제', () => {
+        if (!confirm(host.person + ' 피방문자를 삭제할까요?')) return;
+        const wasSelected = hostChoice.value === host.id;
+        save({...db, hosts: db.hosts.filter(entry => entry.id !== host.id)}, '피방문자를 삭제했습니다.');
+        if (editingHost === host.id) hostForm.reset();
+        renderHosts();
+        if (wasSelected) applyHostCompany();
+        invalidateReview();
+      })));
+  }
+  hostChoice.value = entries.some(host => host.id === preferred) ? preferred : (entries[0]?.id ?? '');
+}
+function applyHostCompany() {
+  const host = db.hosts.find(entry => entry.id === hostChoice.value && entry.site === site.value);
+  byId('company').value = host?.company ?? '';
+  byId('address').value = host?.address ?? '';
+  invalidateReview();
+}
+hostChoice.addEventListener('change', applyHostCompany);
+hostForm.addEventListener('reset', () => { editingHost = ''; });
+hostForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const department = field(hostForm, 'department').value.trim();
+  const person = field(hostForm, 'person').value.trim();
+  const company = field(hostForm, 'company').value.trim();
+  const address = field(hostForm, 'address').value.trim();
+  if (!department || !person || !company || !address) return message('방문부서, 피방문자, 소속회사, 회사주소를 모두 입력하세요.', true);
+  if (db.hosts.some(h => h.id !== editingHost && h.site === hostSite.value && h.department === department && h.person === person)) {
+    return message('이미 이 사업장에 저장된 피방문자입니다.', true);
+  }
+  const host = {id: editingHost || newId(), site: hostSite.value, department, person, company, address};
+  const hosts = editingHost ? db.hosts.map(h => h.id === host.id ? host : h) : [...db.hosts, host];
+  save({...db, hosts}, '피방문자를 저장했습니다.');
+  hostForm.reset();
+  hostSite.value = host.site;
+  const previousHost = hostChoice.value;
+  renderHosts(host.site === site.value ? host.id : previousHost);
+  if (host.site === site.value || previousHost !== hostChoice.value) applyHostCompany();
+  invalidateReview();
+});
+site.addEventListener('change', () => {
+  renderHosts('');
+  applyHostCompany();
+  byId('purpose').value = '';
+  byId('gate').value = '';
+  const hwaseong = site.value === 'AutoLand화성';
+  byId('purpose').setAttribute('list', hwaseong ? 'purposeOptions' : '');
+  byId('gate').setAttribute('list', hwaseong ? 'gateOptions' : '');
+  byId('siteNote').textContent = hwaseong
+    ? '방문목적과 면회실 후보는 화성 화면에서 확인한 값입니다.'
+    : '방문목적과 면회실은 선택한 사업장 화면에 표시되는 값으로 입력하세요.';
+  invalidateReview();
+});
+
+function addItem(values) {
+  const el = byId('itemTemplate').content.firstElementChild.cloneNode(true);
+  for (const input of el.querySelectorAll('input,select')) {
+    if (values) input.value = values[input.name];
+  }
+  el.querySelector('button').addEventListener('click', () => el.remove());
+  byId('items').append(el);
+}
+byId('addItem').addEventListener('click', () => addItem());
+guestForm.addEventListener('reset', () => {
+  editingGuest = '';
+  byId('items').replaceChildren();
+});
+function editGuest(guest) {
+  editingGuest = guest.id;
+  for (const name of ['person','nationality','birth','phone']) field(guestForm, name).value = guest[name];
+  field(guestForm, 'birthText').value = guest.birth;
+  for (const name of ['privacy','collection','safety']) field(guestForm, name).checked = guest[name];
+  byId('items').replaceChildren();
+  guest.items.forEach(addItem);
+  field(guestForm, 'person').focus();
+}
+// 입력 형식을 통일하고 실제 달력에 있는 날짜인지 검사합니다.
+const birthText = field(guestForm, 'birthText');
+const birthCalendar = field(guestForm, 'birth');
+const phoneInput = field(guestForm, 'phone');
+
+function normalizedBirth(input) {
+  const raw = input.trim();
+  if (!/^\d{6}$|^\d{8}$|^\d{4}[-./ ]\d{1,2}[-./ ]\d{1,2}$/.test(raw)) return '';
+  const today = new Date();
+  let year, month, day;
+  if (raw.length === 6) {
+    year = Number(raw.slice(0,2));
+    year += year <= today.getFullYear() % 100 ? 2000 : 1900;
+    month = Number(raw.slice(2,4));
+    day = Number(raw.slice(4,6));
+  } else if (/^\d{8}$/.test(raw)) {
+    year = Number(raw.slice(0,4));
+    month = Number(raw.slice(4,6));
+    day = Number(raw.slice(6,8));
+  } else {
+    [year, month, day] = raw.split(/[-./ ]/).map(Number);
+  }
+  const date = new Date(year,month-1,day);
+  if (year < 1900 || date > today || date.getFullYear() !== year || date.getMonth() !== month-1 || date.getDate() !== day) return '';
+  return [year,String(month).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
+}
+
+function syncBirth(showError) {
+  const converted = normalizedBirth(birthText.value || birthCalendar.value);
+  if (!converted) {
+    if (showError) {
+      birthText.setCustomValidity('생년월일은 실제 날짜를 20010828 또는 010828 형식으로 입력하거나 달력에서 선택하세요.');
+      birthText.reportValidity();
+    }
+    return false;
+  }
+  birthText.setCustomValidity('');
+  birthText.value = converted;
+  birthCalendar.value = converted;
+  return true;
+}
+
+function syncPhone(showError) {
+  const normalized = phoneInput.value.replace(/[ .()-]/g,'');
+  const parts = normalized.match(/^(01[016789])(\d{3,4})(\d{4})$/);
+  if (!parts) {
+    if (showError) {
+      phoneInput.setCustomValidity('휴대전화 번호를 입력하세요. 예시 01000001234');
+      phoneInput.reportValidity();
+    }
+    return false;
+  }
+  phoneInput.setCustomValidity('');
+  phoneInput.value = parts.slice(1).join('-');
+  return true;
+}
+
+birthText.addEventListener('input', () => {
+  birthText.setCustomValidity('');
+  birthCalendar.value = normalizedBirth(birthText.value);
+});
+birthText.addEventListener('blur', () => { if (birthText.value) syncBirth(false); });
+birthCalendar.addEventListener('change', () => {
+  birthText.setCustomValidity('');
+  birthText.value = birthCalendar.value;
+});
+phoneInput.addEventListener('input', () => phoneInput.setCustomValidity(''));
+phoneInput.addEventListener('blur', () => { if (phoneInput.value) syncPhone(false); });
+guestForm.addEventListener('reset', () => {
+  birthText.setCustomValidity('');
+  phoneInput.setCustomValidity('');
+});
+
+guestForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const data = new FormData(guestForm);
+  if (!syncBirth(true) || !syncPhone(true)) return;
+  const fields = Object.fromEntries(['person','nationality','birth','phone'].map(name => [name, field(guestForm,name).value.trim()]));
+  if (!fields.person) return message('방문자명을 입력하세요.', true);
+  if (db.guests.some(g => g.id !== editingGuest && g.person === fields.person && g.birth === fields.birth && g.phone === fields.phone)) {
+    return message('같은 이름, 생년월일, 연락처의 방문객이 이미 있습니다.', true);
+  }
+  const items = Array.from(byId('items').children, item => Object.fromEntries(
+    Array.from(item.querySelectorAll('input,select'), input => [input.name, input.value.trim()])
+  ));
+  if (items.some(item => !item.model)) return message('모든 물품의 품명을 입력하세요.', true);
+  const guest = {id: editingGuest || newId(), ...fields, items};
+  for (const name of ['privacy','collection','safety']) guest[name] = data.has(name);
+  const guests = editingGuest ? db.guests.map(g => g.id === guest.id ? guest : g) : [...db.guests, guest];
+  save({...db, guests}, '방문객을 저장했습니다.');
+  if (!editingGuest) selected.add(guest.id);
+  guestForm.reset();
+  renderGuests();
+});
+function renderGuests() {
+  const active = db.guests.filter(guest => selected.has(guest.id));
+  byId('guestCount').textContent = '(' + active.length + '명)';
+  byId('selected').textContent = active.length ? active.map(g => g.person).join(', ') : 'O로 선택한 방문객이 없습니다.';
+  byId('guests').replaceChildren();
+  for (const guest of db.guests) {
+    const included = selected.has(guest.id);
+    const choice = button(included ? 'O' : 'X', () => {
+      if (included) selected.delete(guest.id); else selected.add(guest.id);
+      renderGuests();
+      byId('guests').querySelector('[data-selection="' + guest.id + '"]')?.focus();
+    });
+    choice.dataset.selection = guest.id;
+    choice.setAttribute('aria-pressed', String(included));
+    choice.setAttribute('aria-label', guest.person + (included ? ' 이번 방문에서 제외' : ' 이번 방문에 포함'));
+    byId('guests').append(row(guest.person, guest.nationality + ' / ' + guest.birth, choice,
+      button('수정', () => editGuest(guest)),
+      button('삭제', () => {
+        if (!confirm(guest.person + ' 방문객을 삭제할까요?')) return;
+        save({...db, guests: db.guests.filter(entry => entry.id !== guest.id)}, '방문객을 삭제했습니다.');
+        if (editingGuest === guest.id) guestForm.reset();
+        selected.delete(guest.id);
+        renderGuests();
+      })));
+  }
+  invalidateReview();
+}
+
+// O인 방문객만 확인 목록에 포함합니다. 사이트로 정보를 전송하지 않습니다.
+function prepareRequest() {
+  const values = Object.fromEntries(['company','address','start','end','purpose','gate'].map(id => [id, byId(id).value.trim()]));
+  const host = db.hosts.find(entry => entry.id === hostChoice.value && entry.site === site.value);
+  const guests = db.guests.filter(g => selected.has(g.id));
+  const errors = [];
+  if (!host) errors.push('피방문자를 선택하세요.');
+  if (Object.values(values).some(value => !value)) errors.push('신청 정보의 빈 칸을 채우세요.');
+  if (values.start && values.end && values.end < values.start) errors.push('방문 종료일은 시작일과 같거나 이후여야 합니다.');
+  if (!guests.length) errors.push('방문객을 한 명 이상 O로 선택하세요.');
+  if (errors.length) {
+    reviewOutput.textContent = errors.join('\n');
+    reviewOutput.className = 'error';
+    return null;
+  }
+  return {version:1, site:site.value, host:{department:host.department,person:host.person}, ...values, agreements:Object.fromEntries(['terms','collection','safety'].map(id=>[id,byId(id).checked])), guests};
+}
+byId('review').addEventListener('click', () => {
+  const request = prepareRequest();
+  if (!request) return;
+  const {host, guests, ...values}=request;
+  const consent = id => byId(id).checked ? '동의' : '미동의';
+  const lines = [site.value + ' / ' + host.department + ' / ' + host.person,
+    values.company + ' / ' + values.address,
+    values.start + ' ~ ' + values.end + ' / ' + values.purpose + ' / ' + values.gate,
+    '약관 ' + consent('terms') + ' / 개인정보 ' + consent('collection') + ' / 공지 안전서약 ' + consent('safety')];
+  for (const g of guests) {
+    lines.push('', g.person + ' / ' + g.nationality + ' / ' + g.birth + ' / ' + g.phone,
+      '방문객 동의(처리방침·수집·안전수칙) ' + [g.privacy,g.collection,g.safety].map(value => value ? '동의' : '미동의').join(' / '));
+    for (const item of g.items) lines.push(item.category + ' / ' + item.model + ' / ' + item.quantity + ' EA' + (item.serial ? ' / ' + item.serial : ''));
+  }
+  reviewOutput.className = '';
+  reviewOutput.textContent = lines.join('\n');
+});
+// 입력을 점검한 다음 공식 사이트를 새 탭에서 엽니다.
+byId('run').addEventListener('click', () => {
+  if (!prepareRequest()) return;
+  byId('review').click();
+  window.open('https://visit.auto-hmg.io/', '_blank', 'noopener,noreferrer');
+});
+document.querySelector('section').addEventListener('input', invalidateReview);
+renderHosts();
+applyHostCompany();
+renderGuests();
+</script>
+</body>
+</html>
