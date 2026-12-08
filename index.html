@@ -36,7 +36,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <label id="newSecretLabel">새 공용 명부 암호 <input id="publishPassword" type="password" autocomplete="new-password" placeholder="8자 이상"></label>
 <label>GitHub 저장 권한 토큰 <input id="githubToken" type="password" autocomplete="off" required></label>
 <p><a href="https://github.com/settings/personal-access-tokens/new?name=Visit%20directory%20publisher&amp;target_name=NotClarified&amp;expires_in=30&amp;contents=write" target="_blank" rel="noopener noreferrer">GitHub 저장 권한 토큰 만들기 ↗</a></p>
-<p>토큰은 <code>visit-request-prep</code> 저장소 한 곳과 <strong>Contents: Read and write</strong> 권한으로 설정하세요. 토큰은 이번 저장에만 사용합니다.</p>
+<p>토큰은 <code>visit-request-prep</code> 저장소 한 곳과 <strong>Contents: Read and write</strong> 권한으로 설정하세요. 저장에 성공한 토큰은 이 탭을 닫거나 명부를 잠글 때까지 재사용합니다.</p>
 <p id="publishError" role="status" class="error"></p>
 <div class="actions"><button class="primary" type="submit" id="confirmPublish">GitHub에 저장</button><button type="button" id="cancelPublish">취소</button></div>
 </form></dialog>
@@ -55,15 +55,17 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 </div>
 <p id="siteNote">방문목적과 면회실 후보는 화성 화면에서 확인한 값입니다.</p>
 <fieldset><legend>신청 단계 동의</legend>
-<label><input id="terms" type="checkbox" checked> 방문신청 약관 동의</label>
-<label><input id="collection" type="checkbox" checked> 개인정보 수집·이용 동의</label>
-<label><input id="safety" type="checkbox" checked> 방문예약 공지 안전준수 서약</label>
+<ul class="fixed-consent">
+<li><span aria-hidden="true">✓</span> 방문신청 약관 동의</li>
+<li><span aria-hidden="true">✓</span> 개인정보 수집·이용 동의</li>
+<li><span aria-hidden="true">✓</span> 방문예약 공지 안전준수 서약</li>
+</ul>
 </fieldset>
 </section>
 <section>
 <h2>사업장별 피방문자 관리</h2>
 <form id="hostForm">
-<div class="grid"><label>사업장 <select name="site" id="hostSite"></select></label><label>방문부서 <input name="department" required></label><label>피방문자 <input name="person" required></label><label>소속회사 <input name="company" required></label><label>회사주소 <input name="address" required></label></div>
+<div class="grid"><label>사업장 <select name="site" id="hostSite"></select></label><label>방문부서 <input name="department" required></label><label>피방문자 <input name="person" required></label><label>소속회사 <input name="company" value="우진에프에이" required></label><label>회사주소 <input name="address" value="경기도 시흥시" required></label></div>
 <div class="actions"><button class="primary" type="submit">피방문자 저장</button><button type="reset">입력 초기화</button></div>
 </form>
 <h3>저장된 방문부서와 피방문자</h3>
@@ -136,6 +138,8 @@ const rounds = 600000;
 const repositoryFile = 'https://api.github.com/repos/NotClarified/visit-request-prep/contents/directory.enc.json';
 const publishDialog = byId('publishDialog');
 const publishError = byId('publishError');
+// 발급 토큰은 저장 성공 후에도 현재 탭이 열려 있는 동안에만 보관합니다.
+let tabToken = '';
 
 function updateDirectoryState() {
   const pending = directory.saved !== db;
@@ -247,8 +251,7 @@ byId('openDirectory').addEventListener('click',operation(async () => {
   replaceDirectory(result.data);
   message('공용 명부를 열었습니다.');
 }));
-byId('publishDirectory').addEventListener('click',() => {
-  if (directory.busy || directory.saved === db) return;
+function openPublishDialog() {
   byId('newSecretLabel').hidden = directory.loaded;
   byId('publishPassword').required = !directory.loaded;
   byId('publishHint').textContent = directory.loaded
@@ -256,7 +259,12 @@ byId('publishDirectory').addEventListener('click',() => {
     : '처음 저장할 공용 명부의 암호를 정하세요.';
   publishError.textContent = '';
   byId('publishForm').reset();
-  publishDialog.showModal();
+  if (!publishDialog.open) publishDialog.showModal();
+}
+byId('publishDirectory').addEventListener('click',() => {
+  if (directory.busy || directory.saved === db) return;
+  if (tabToken && directory.loaded) void publishChanges(tabToken);
+  else openPublishDialog();
 });
 byId('cancelPublish').addEventListener('click',() => {
   if (!directory.busy) publishDialog.close();
@@ -266,13 +274,16 @@ publishDialog.addEventListener('cancel',event => {
 });
 publishDialog.addEventListener('close',() => byId('publishForm').reset());
 
-byId('publishForm').addEventListener('submit',async event => {
+byId('publishForm').addEventListener('submit',event => {
   event.preventDefault();
+  const input = byId('githubToken');
+  const token = input.value.trim();
+  input.value = '';
+  void publishChanges(token);
+});
+async function publishChanges(token) {
   if (directory.busy) return;
   const snapshot = db;
-  const tokenInput = byId('githubToken');
-  const token = tokenInput.value.trim();
-  tokenInput.value = '';
   directory.busy = true;
   updateDirectoryState();
   publishError.textContent = '';
@@ -300,24 +311,30 @@ byId('publishForm').addEventListener('submit',async event => {
       body:JSON.stringify(commit)
     });
     if (response.status === 401 || response.status === 403 || response.status === 404) {
-      throw new Error('토큰이 만료됐거나 이 저장소에 쓸 수 없습니다. Contents 쓰기 권한을 확인하세요.');
+      tabToken = '';
+      openPublishDialog();
+      throw new Error('토큰이 만료됐거나 이 저장소에 쓸 수 없습니다. 유효한 토큰을 입력하고 Contents 쓰기 권한을 확인하세요.');
     }
     if (response.status === 409 || response.status === 422) throw new Error('GitHub에서 저장 충돌 또는 브랜치 제한을 보고했습니다. 최신 명부와 저장 권한을 확인하세요.');
     if (!response.ok) throw new Error('GitHub에 저장하지 못했습니다.');
     const result = await response.json();
+    tabToken = token;
     Object.assign(directory,{loaded:true,sha:result.content.sha,key,salt,saved:snapshot});
-    publishDialog.close();
+    if (publishDialog.open) publishDialog.close();
     message('공용 명부를 GitHub에 저장했습니다. 직원들은 명부 열기로 최신 목록을 불러올 수 있습니다.');
     byId('directoryState').textContent = '공용 명부 저장 완료';
   } catch (error) {
-    publishError.textContent = error.message || '공용 명부 저장 중 오류가 발생했습니다.';
+    const detail = error.message || '공용 명부 저장 중 오류가 발생했습니다.';
+    if (publishDialog.open) publishError.textContent = detail;
+    else message(detail,true);
   } finally {
     directory.busy = false;
     updateDirectoryState();
   }
-});
+}
 byId('lockDirectory').addEventListener('click',() => {
   if (directory.busy || !discardChanges()) return;
+  tabToken = '';
   Object.assign(directory,{loaded:false,sha:null,key:null,salt:null});
   password.value = '';
   replaceDirectory({hosts:[],guests:[]});
@@ -380,8 +397,8 @@ function renderHosts(preferred = hostChoice.value) {
         hostSite.value = host.site;
         field(hostForm, 'department').value = host.department;
         field(hostForm, 'person').value = host.person;
-        field(hostForm, 'company').value = host.company ?? '';
-        field(hostForm, 'address').value = host.address ?? '';
+        field(hostForm, 'company').value = host.company ?? field(hostForm, 'company').defaultValue;
+        field(hostForm, 'address').value = host.address ?? field(hostForm, 'address').defaultValue;
         field(hostForm, 'department').focus();
       }),
       button('삭제', () => {
@@ -598,17 +615,16 @@ function prepareRequest() {
     reviewOutput.className = 'error';
     return null;
   }
-  return {version:1, site:site.value, host:{department:host.department,person:host.person}, ...values, agreements:Object.fromEntries(['terms','collection','safety'].map(id=>[id,byId(id).checked])), guests};
+  return {version:1, site:site.value, host:{department:host.department,person:host.person}, ...values, agreements:{terms:true,collection:true,safety:true}, guests};
 }
 byId('review').addEventListener('click', () => {
   const request = prepareRequest();
   if (!request) return;
   const {host, guests, ...values}=request;
-  const consent = id => byId(id).checked ? '동의' : '미동의';
   const lines = [site.value + ' / ' + host.department + ' / ' + host.person,
     values.company + ' / ' + values.address,
     values.start + ' ~ ' + values.end + ' / ' + values.purpose + ' / ' + values.gate,
-    '약관 ' + consent('terms') + ' / 개인정보 ' + consent('collection') + ' / 공지 안전서약 ' + consent('safety')];
+    '약관 동의 / 개인정보 동의 / 공지 안전서약 동의'];
   for (const g of guests) {
     lines.push('', g.person + ' / ' + g.nationality + ' / ' + g.birth + ' / ' + g.phone,
       '방문객 동의(처리방침·수집·안전수칙) ' + [g.privacy,g.collection,g.safety].map(value => value ? '동의' : '미동의').join(' / '));
