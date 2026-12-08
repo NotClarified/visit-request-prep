@@ -21,7 +21,14 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <body>
 <main>
 <header><h1>사업장 방문신청 준비</h1><p>사업장과 피방문자를 선택하고, 이번에 방문하는 사람을 O로 표시하세요.</p><p id="storageStatus" role="status" class="status"></p></header>
-<section>
+<section id="sharedDirectory">
+<h2>공유 명부</h2>
+<p>암호를 입력해 GitHub에 게시된 공용 명부를 엽니다. 암호는 이 화면에서만 사용합니다.</p>
+<label>명부 암호 <input id="directoryPassword" type="password" autocomplete="off" placeholder="새 명부는 12자 이상"></label>
+<div class="actions"><button id="openDirectory">공용 명부 불러오기</button><button id="createDirectory">게시용 암호화 파일 만들기</button><button id="lockDirectory">잠그기</button><button id="migrateDirectory" hidden>이 브라우저의 기존 명부 가져오기</button></div>
+<p id="directoryState" role="status">명부가 잠겨 있습니다.</p>
+</section>
+<section id="application">
 <h2>신청 정보</h2>
 <div class="grid">
 <label>사업장 <select id="site"><optgroup label="기아"><option>AutoLand화성</option><option>AutoLand광명</option><option>AutoLand광주</option><option>기아 압구정</option></optgroup><optgroup label="현대자동차"><option>현대자동차 울산</option><option>현대자동차 전주</option><option>현대자동차 아산</option></optgroup></select></label>
@@ -89,7 +96,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <script>
 'use strict';
 // 파일을 연 브라우저에 주소록을 저장합니다. 이번 신청 선택은 현재 화면에서만 유지합니다.
-const key = 'hmg-visit-directory-v1';
+const legacyKey = 'hmg-visit-directory-v1';
 const byId = id => document.getElementById(id);
 const hostForm = byId('hostForm'), guestForm = byId('guestForm');
 const site = byId('site'), hostChoice = byId('hostChoice'), status = byId('storageStatus');
@@ -104,27 +111,158 @@ function message(text, error = false) {
   status.textContent = text;
   status.classList.toggle('error', error);
 }
-try {
-  const stored = localStorage.getItem(key);
-  if (stored) {
-    const parsed = JSON.parse(stored);
-    if (!Array.isArray(parsed.hosts) || !Array.isArray(parsed.guests)) throw Error();
-    db = parsed;
-  }
-} catch {
-  message('저장 목록을 읽을 수 없습니다. 브라우저의 로컬 저장 설정을 확인하세요.', true);
+// 주소록은 메모리에만 유지하고, 공유 파일에는 인증된 암호문만 기록합니다.
+const directory = {loaded:false, saved:db, busy:false};
+const password = byId('directoryPassword');
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const rounds = 600000;
+const directoryFile = 'directory.enc.json';
+
+function updateDirectoryState() {
+  const pending = directory.saved !== db;
+  byId('openDirectory').disabled = directory.busy;
+  byId('createDirectory').disabled = directory.busy;
+  byId('directoryState').textContent = pending ? '현재 화면의 명부에 게시되지 않은 변경이 있습니다.'
+    : directory.loaded ? '공용 명부가 열려 있습니다.' : '명부가 잠겨 있습니다.';
 }
 function save(next, description) {
-  try {
-    localStorage.setItem(key, JSON.stringify(next));
-  } catch {
-    message('브라우저에 저장할 수 없습니다. 변경 사항은 열린 화면에서만 사용할 수 있습니다.', true);
-    db = next;
-    return;
-  }
   db = next;
-  message(description);
+  message(description + ' 공용 명부를 갱신하려면 게시용 암호화 파일을 만드세요.');
+  updateDirectoryState();
 }
+function encoded(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function decoded(value) {
+  if (typeof value !== 'string') throw new Error('명부 파일 형식을 확인하세요.');
+  return Uint8Array.from(atob(value), value => value.charCodeAt(0));
+}
+async function derive(secret,salt) {
+  const material = await crypto.subtle.importKey('raw',encoder.encode(secret),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:rounds},material,
+    {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+async function encrypt(directoryData, secretKey, salt) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({name:'AES-GCM',iv},secretKey,encoder.encode(JSON.stringify(directoryData)));
+  return JSON.stringify({format:'visit-directory',version:1,salt:encoded(salt),iv:encoded(iv),data:encoded(new Uint8Array(cipher))});
+}
+async function decrypt(fileText,secret) {
+  const envelope = JSON.parse(fileText);
+  if (envelope.format !== 'visit-directory' || envelope.version !== 1) throw new Error('지원하는 명부 파일이 아닙니다.');
+  const salt = decoded(envelope.salt), iv = decoded(envelope.iv), bytes = decoded(envelope.data);
+  if (salt.length !== 16 || iv.length !== 12) throw new Error('명부 파일 형식을 확인하세요.');
+  const secretKey = await derive(secret,salt);
+  const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv},secretKey,bytes)
+    .catch(() => { throw new Error('암호가 다르거나 명부 파일이 손상됐습니다.'); });
+  const data = JSON.parse(decoder.decode(plain));
+  if (!Array.isArray(data.hosts) || !Array.isArray(data.guests) ||
+      data.hosts.some(h => !h || typeof h.id !== 'string' || typeof h.site !== 'string') ||
+      data.guests.some(g => !g || typeof g.id !== 'string' || !Array.isArray(g.items))) {
+    throw new Error('명부 데이터 형식을 확인하세요.');
+  }
+  return {data};
+}
+function replaceDirectory(next) {
+  db = next;
+  directory.saved = next;
+  selected.clear();
+  hostForm.reset();
+  guestForm.reset();
+  renderHosts('');
+  applyHostCompany();
+  renderGuests();
+  updateDirectoryState();
+}
+function discardChanges() {
+  return db === directory.saved || confirm('저장하지 않은 명부 변경을 버릴까요?');
+}
+function getPassword(isNew) {
+  const secret = password.value;
+  if (!secret || (isNew && Array.from(secret).length < 12)) {
+    throw new Error(isNew ? '새 명부 암호를 12자 이상 입력하세요.' : '명부 암호를 입력하세요.');
+  }
+  return secret;
+}
+function operation(work) {
+  return async () => {
+    if (directory.busy) return;
+    directory.busy = true;
+    updateDirectoryState();
+    try {
+      if (!crypto.subtle) throw new Error('HTTPS의 GitHub Pages에서 열어 주세요.');
+      await work();
+    } catch (error) {
+      if (error.name !== 'AbortError') message(error.message || '명부를 처리하지 못했습니다.',true);
+    } finally {
+      password.value = '';
+      directory.busy = false;
+      updateDirectoryState();
+    }
+  };
+}
+// GitHub Pages에서 암호문만 내려받고 브라우저 메모리에서 복호화합니다.
+byId('openDirectory').addEventListener('click',operation(async () => {
+  if (!discardChanges()) return;
+  const secret = getPassword(false);
+  if (location.protocol === 'file:') throw new Error('공용 명부는 게시된 GitHub Pages 주소에서 열어 주세요.');
+  const response = await fetch(new URL(directoryFile,location.href), {cache:'no-store',credentials:'omit',redirect:'error'});
+  if (response.status === 404) throw new Error('GitHub에 게시된 암호화 명부가 아직 없습니다.');
+  if (!response.ok) throw new Error('공용 명부를 가져오지 못했습니다.');
+  const text = await response.text();
+  if (text.length > 8 * 1024 * 1024) throw new Error('공용 명부 파일이 너무 큽니다.');
+  const result = await decrypt(text,secret);
+  directory.loaded = true;
+  replaceDirectory(result.data);
+  message('공용 명부를 열었습니다.');
+}));
+byId('createDirectory').addEventListener('click',operation(async () => {
+  const secret = getPassword(true);
+  const snapshot = db;
+  if (!snapshot.hosts.length && !snapshot.guests.length) throw new Error('암호화할 피방문자나 방문객을 먼저 입력하세요.');
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await derive(secret,salt);
+  const ciphertext = await encrypt(snapshot,key,salt);
+  const url = URL.createObjectURL(new Blob([ciphertext],{type:'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = directoryFile;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url),1000);
+  message('암호화 파일을 만들었습니다. 공용 명부로 사용하려면 저장소에 directory.enc.json을 올려야 합니다.');
+}));
+byId('lockDirectory').addEventListener('click',() => {
+  if (directory.busy || !discardChanges()) return;
+  directory.loaded = false;
+  password.value = '';
+  replaceDirectory({hosts:[],guests:[]});
+  message('명부를 잠갔습니다.');
+});
+
+// 기존 버전 사용자는 한 번만 암호화 파일로 옮길 수 있습니다.
+try { byId('migrateDirectory').hidden = !localStorage.getItem(legacyKey); } catch {}
+byId('migrateDirectory').addEventListener('click',() => {
+  if (directory.busy || directory.loaded || !discardChanges()) return;
+  try {
+    const previous = JSON.parse(localStorage.getItem(legacyKey));
+    if (!Array.isArray(previous.hosts) || !Array.isArray(previous.guests)) throw Error();
+    db = previous;
+    selected.clear();
+    renderHosts('');
+    applyHostCompany();
+    renderGuests();
+    updateDirectoryState();
+    message('기존 목록을 불러왔습니다. 게시용 암호화 파일을 만들어 공용 명부로 옮길 수 있습니다.');
+  } catch { message('기존 브라우저 목록을 읽지 못했습니다.',true); }
+});
+window.addEventListener('beforeunload',event => {
+  if (directory.saved === db) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
 
 function button(text, action) {
   const el = document.createElement('button');
@@ -402,7 +540,7 @@ byId('run').addEventListener('click', () => {
   byId('review').click();
   window.open('https://visit.auto-hmg.io/', '_blank', 'noopener,noreferrer');
 });
-document.querySelector('section').addEventListener('input', invalidateReview);
+byId('application').addEventListener('input', invalidateReview);
 renderHosts();
 applyHostCompany();
 renderGuests();
