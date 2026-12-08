@@ -20,7 +20,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 </head>
 <body>
 <main>
-<header><h1>사업장 방문신청 준비</h1><p>사업장과 피방문자를 선택하고, 이번에 방문하는 사람을 O로 표시하세요.</p><p id="storageStatus" role="status" class="status"></p></header>
+<header><h1 id="pageHeading">사업장 방문신청 준비</h1><p>사업장과 피방문자를 선택하고, 이번에 방문하는 사람을 O로 표시하세요.</p><p id="storageStatus" role="status" class="status"></p></header>
 <section id="sharedDirectory">
 <h2>공유 명부</h2>
 <p>암호를 입력해 GitHub에 게시된 공용 명부를 엽니다. 암호는 이 화면에서만 사용합니다.</p>
@@ -62,9 +62,9 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <div class="grid">
 <label>방문자명 <input name="person" required></label>
 <label>내/외국인 <select name="nationality"><option>내국인</option><option>외국인</option></select></label>
-<label>생년월일 숫자 입력 <input name="birthText" inputmode="numeric" placeholder="20010828 또는 010828"></label>
+<label>생년월일 숫자 입력 <input name="birthText" inputmode="numeric" placeholder="2000 01 01"></label>
 <label>생년월일 달력 <input name="birth" type="date"></label>
-<label>연락처 <input name="phone" type="tel" inputmode="tel" placeholder="01000001234 또는 010-0000-1234" required></label>
+<label>연락처 <input name="phone" type="tel" inputmode="tel" placeholder="01012345678" required></label>
 </div>
 <fieldset><legend>방문객별 동의</legend>
 <label><input name="privacy" type="checkbox" checked> 개인정보 처리방침 동의</label>
@@ -342,7 +342,13 @@ hostForm.addEventListener('submit', event => {
   if (host.site === site.value || previousHost !== hostChoice.value) applyHostCompany();
   invalidateReview();
 });
+function updatePageHeading() {
+  const title = site.value + ' 사업장 방문신청 준비';
+  byId('pageHeading').textContent = title;
+  document.title = title;
+}
 site.addEventListener('change', () => {
+  updatePageHeading();
   renderHosts('');
   applyHostCompany();
   byId('purpose').value = '';
@@ -390,7 +396,7 @@ function normalizedBirth(input) {
   let year, month, day;
   if (raw.length === 6) {
     year = Number(raw.slice(0,2));
-    year += year <= today.getFullYear() % 100 ? 2000 : 1900;
+    year += year >= 50 ? 1900 : 2000;
     month = Number(raw.slice(2,4));
     day = Number(raw.slice(4,6));
   } else if (/^\d{8}$/.test(raw)) {
@@ -409,7 +415,7 @@ function syncBirth(showError) {
   const converted = normalizedBirth(birthText.value || birthCalendar.value);
   if (!converted) {
     if (showError) {
-      birthText.setCustomValidity('생년월일은 실제 날짜를 20010828 또는 010828 형식으로 입력하거나 달력에서 선택하세요.');
+      birthText.setCustomValidity('생년월일은 실제 날짜를 2000 01 01 또는 560107 형식으로 입력하거나 달력에서 선택하세요.');
       birthText.reportValidity();
     }
     return false;
@@ -425,7 +431,7 @@ function syncPhone(showError) {
   const parts = normalized.match(/^(01[016789])(\d{3,4})(\d{4})$/);
   if (!parts) {
     if (showError) {
-      phoneInput.setCustomValidity('휴대전화 번호를 입력하세요. 예시 01000001234');
+      phoneInput.setCustomValidity('휴대전화 번호를 입력하세요. 예시 01012345678');
       phoneInput.reportValidity();
     }
     return false;
@@ -541,6 +547,7 @@ byId('run').addEventListener('click', () => {
   window.open('https://visit.auto-hmg.io/', '_blank', 'noopener,noreferrer');
 });
 byId('application').addEventListener('input', invalidateReview);
+updatePageHeading();
 renderHosts();
 applyHostCompany();
 renderGuests();
