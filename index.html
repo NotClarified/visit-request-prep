@@ -25,17 +25,17 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <header><h1 id="pageHeading">사업장 방문신청 준비</h1><p>사업장과 피방문자를 선택하고, 이번에 방문하는 사람을 O로 표시하세요.</p><p id="storageStatus" role="status" class="status"></p></header>
 <section id="sharedDirectory">
 <h2>공유 명부</h2>
-<p>명부를 쓰려면 암호를 입력하고 <strong>명부 열기</strong>를 누르세요. 목록을 수정한 뒤 <strong>변경 저장</strong>을 누르면 됩니다.</p>
+<p>처음에는 신청 정보를 입력하고 피방문자와 방문객을 저장한 뒤 <b>명부 생성</b>을 누르세요. 기존 명부는 암호로 열고 수정 후 <b>변경 저장</b>을 누르세요.</p>
 <label>명부 암호 <input id="directoryPassword" type="password" autocomplete="off" placeholder="공용 명부 암호 입력"></label>
-<div class="actions"><button id="openDirectory" class="primary">명부 열기</button><button id="publishDirectory">변경 저장</button><button id="lockDirectory">잠그기</button><button id="migrateDirectory" hidden>이 브라우저의 기존 명부 가져오기</button></div>
-<p id="directoryState" role="status">명부가 잠겨 있습니다.</p>
+<div class="actions"><button id="openDirectory" class="primary">명부 열기</button><button id="createDirectory">명부 생성</button><button id="publishDirectory">변경 저장</button><button id="lockDirectory">명부 닫기</button><button id="migrateDirectory" hidden>이 브라우저의 기존 명부 가져오기</button></div>
+<p id="directoryState" role="status"></p><small>명부 닫기는 이 화면의 정보와 암호만 지웁니다. 저장된 명부는 유지됩니다.</small>
 <dialog id="publishDialog" aria-labelledby="publishTitle">
 <form id="publishForm">
-<h2 id="publishTitle">공용 명부 변경 저장</h2>
+<h2 id="publishTitle">명부 생성</h2>
 <p id="publishHint"></p>
-<label id="newSecretLabel">공용 명부 암호 <input id="publishPassword" type="password" autocomplete="current-password" placeholder="공용 명부 암호 입력"></label>
+<label id="newSecretLabel">새 명부 암호 <input id="publishPassword" type="password" autocomplete="new-password" placeholder="공용 명부 암호 입력"></label>
 <p id="publishError" role="status" class="error"></p>
-<div class="actions"><button class="primary" type="submit" id="confirmPublish">공용 명부 저장</button><button type="button" id="cancelPublish">취소</button></div>
+<div class="actions"><button class="primary" type="submit" id="confirmPublish">생성하기</button><button type="button" id="cancelPublish">취소</button></div>
 </form></dialog>
 </section>
 <section id="application">
@@ -77,7 +77,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <label>생년월일 숫자 입력 <input name="birthText" inputmode="numeric" placeholder="2000 01 01"></label>
 <label>생년월일 달력 <input name="birth" type="date"></label>
 <label>연락처 <input name="phone" type="tel" inputmode="tel" placeholder="01012345678" required></label>
-</div>
+<label>비고 <input name="note" placeholder="선택 입력"></label></div>
 <fieldset><legend>방문객별 동의</legend>
 <ul class="fixed-consent">
 <li><span aria-hidden="true">✓</span> 개인정보 처리방침 동의</li>
@@ -109,7 +109,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 </div><div class="actions"><button type="button">이 물품 삭제</button></div></div></template>
 <script>
 'use strict';
-// 파일을 연 브라우저에 주소록을 저장합니다. 이번 신청 선택은 현재 화면에서만 유지합니다.
+
 const legacyKey = 'hmg-visit-directory-v1';
 const byId = id => document.getElementById(id);
 const hostForm = byId('hostForm'), guestForm = byId('guestForm');
@@ -132,24 +132,54 @@ const password = byId('directoryPassword');
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const rounds = 600000;
-const repositoryFile = 'https://api.github.com/repos/NotClarified/visit-request-prep/contents/directory.enc.json';
+
 const publishDialog = byId('publishDialog');
 const publishError = byId('publishError');
-// 명부를 연 암호는 저장 인증에 사용하고 현재 탭 메모리에만 둡니다.
+// 암호에서 파생한 인증값은 저장 인증에 사용하고 현재 탭 메모리에만 둡니다.
 let directoryPassword = '';
-const saveEndpoint = 'https://visit-request-directory.james911256.workers.dev/directory';
+// 명부를 찾는 인증값과 암호화 키를 별도로 만듭니다.
+async function credential(secret) {
+ const material=await crypto.subtle.importKey('raw',encoder.encode(secret),'PBKDF2',false,['deriveBits']);
+ return encoded(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encoder.encode('visit-request-prep/directory/v1'),iterations:rounds},material,256)));
+}
+// 현지 날짜 기준으로 월말과 연말을 처리합니다.
+function tomorrow(now=new Date()){
+ const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+ return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
+}
+function changed(){db={...db};updateDirectoryState();}
+async function requestDirectory(action,token,extra={}){
+ if(location.origin!=='https://visit-request-prep.pages.dev') throw new Error('상단 링크에서 Cloudflare 방문신청 페이지를 열어 주세요.');
+ const response=await fetch('/directory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,token,...extra}),credentials:'omit',redirect:'error',cache:'no-store'})
+ .catch(()=>{throw new Error('네트워크 연결을 확인하세요.');});
+ const errors={404:'이 암호로 등록된 명부가 없습니다. 암호를 확인하세요.',409:action==='create'?'이미 사용 중인 암호입니다. 다른 암호를 입력하거나 기존 명부를 열어 주세요.':'다른 직원이 먼저 저장했습니다. 수정 내용을 따로 기록하고 최신 명부를 다시 열어 주세요.',413:'명부 용량이 너무 큽니다.',429:'요청이 많습니다. 잠시 후 다시 시도하세요.'};
+ if(!response.ok) throw new Error(errors[response.status]||'명부 서버를 사용할 수 없습니다. 잠시 후 다시 시도하세요.');
+ const result=await response.json();
+ if(!result.sha) throw new Error('서버 응답을 확인할 수 없습니다.');
+ return result;
+}
+if(location.hostname==='notclarified.github.io'){
+ const link=document.createElement('a');
+ link.href='https://visit-request-prep.pages.dev/';
+ link.textContent='Cloudflare 방문신청 페이지 열기 ↗';
+ link.target='_blank';link.rel='noopener';
+ byId('sharedDirectory').prepend(link);
+}
 
 function updateDirectoryState() {
   const pending = directory.saved !== db;
   byId('openDirectory').disabled = directory.busy;
-  byId('publishDirectory').disabled = directory.busy || !pending;
+  byId('publishDirectory').disabled=directory.busy||!pending||!directory.loaded;
+  byId('createDirectory').disabled=directory.busy;
+  byId('lockDirectory').disabled=directory.busy;
+  for(const section of document.querySelectorAll('main > section:not(#sharedDirectory)')) section.inert=directory.busy;
   byId('confirmPublish').disabled = directory.busy;
-  byId('directoryState').textContent = pending ? '현재 화면의 명부에 게시되지 않은 변경이 있습니다.'
-    : directory.loaded ? '공용 명부가 열려 있습니다.' : '명부가 잠겨 있습니다.';
+  byId('directoryState').textContent = pending ? (directory.loaded?'변경 저장을 눌러 수정 내용을 반영하세요.':'명부 생성을 눌러 현재 내용을 저장하세요.')
+    : directory.loaded ? '공용 명부가 열려 있습니다.' : '열린 명부가 없습니다.';
 }
 function save(next, description) {
   db = next;
-  message(description + ' 공용 명부에 반영하려면 변경 저장을 누르세요.');
+  message(description + (directory.loaded?' 변경 저장을 누르세요.':' 명부 생성을 누르세요.'));
   updateDirectoryState();
 }
 function encoded(bytes) {
@@ -193,7 +223,17 @@ function replaceDirectory(next) {
   selected.clear();
   hostForm.reset();
   guestForm.reset();
-  renderHosts('');
+  // 저장된 신청 정보와 O/X 복원
+  const app=next.application||{};
+  site.value=app.site||site.options[0].value;
+  if(!site.value) site.selectedIndex=0;
+  site.dispatchEvent(new Event('change'));
+  hostSite.value=site.value;
+  renderHosts(app.hostChoice||'');
+  for(const id of ['start','end']) byId(id).value=app[id]||tomorrow();
+  for(const id of ['purpose','gate']) byId(id).value=app[id]||'';
+  const included=new Set(next.included||[]);
+  for(const guest of db.guests) if(included.has(guest.id)) selected.add(guest.id);
   applyHostCompany();
   renderGuests();
   updateDirectoryState();
@@ -222,45 +262,33 @@ function operation(work) {
     }
   };
 }
-// GitHub의 현재 파일 SHA를 함께 사용해 다른 직원의 저장을 덮어쓰지 않습니다.
-async function repositoryRecord() {
-  const response = await fetch(repositoryFile + '?ref=main', {
-    cache:'no-store', credentials:'omit', redirect:'error',
-    headers:{Accept:'application/vnd.github+json'}
-  });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error('GitHub 공용 명부를 가져오지 못했습니다. 잠시 후 다시 시도하세요.');
-  const record = await response.json();
-  if (record.type !== 'file' || record.encoding !== 'base64' || typeof record.sha !== 'string' || record.size > 700000) {
-    throw new Error('GitHub 공용 명부의 파일 형식 또는 용량을 확인하세요.');
-  }
-  return record;
-}
+
 byId('openDirectory').addEventListener('click',operation(async () => {
   if (!discardChanges()) return;
   const secret = getPassword();
-  const record = await repositoryRecord();
-  if (!record) throw new Error('아직 공용 명부가 없습니다. 관리자가 명부를 저장하면 이곳에서 열 수 있습니다.');
-  const result = await decrypt(decoder.decode(decoded(record.content)),secret);
+  const token=await credential(secret); const record=await requestDirectory('open',token);
+
+  const result=await decrypt(record.ciphertext,secret);
   Object.assign(directory,{loaded:true,sha:record.sha,key:result.key,salt:result.salt});
-  directoryPassword = secret;
+  directoryPassword=token;
   replaceDirectory(result.data);
   message('공용 명부를 열었습니다.');
 }));
 function openPublishDialog() {
   byId('newSecretLabel').hidden = false;
   byId('publishPassword').required = true;
-  byId('publishHint').textContent = directory.loaded
-    ? '저장을 계속하려면 공용 명부 암호를 다시 입력하세요.'
-    : 'Cloudflare에 설정된 공용 명부 암호를 입력하세요.';
+  byId('publishHint').textContent='현재 신청 정보와 저장한 피방문자·방문객을 새 명부로 만듭니다. 암호를 아는 사람은 누구나 열고 수정할 수 있습니다. 길고 고유한 암호를 사용하세요. 분실하면 복구할 수 없습니다.';
+
+
   publishError.textContent = '';
   byId('publishForm').reset();
   if (!publishDialog.open) publishDialog.showModal();
 }
+byId('createDirectory').addEventListener('click',openPublishDialog);
 byId('publishDirectory').addEventListener('click',() => {
   if (directory.busy || directory.saved === db) return;
-  if (directoryPassword) void publishChanges(directoryPassword);
-  else openPublishDialog();
+  if(directoryPassword) void publishChanges(null);
+
 });
 byId('cancelPublish').addEventListener('click',() => {
   if (!directory.busy) publishDialog.close();
@@ -279,38 +307,23 @@ byId('publishForm').addEventListener('submit',event => {
 });
 async function publishChanges(secret) {
   if (directory.busy) return;
-  const snapshot = db;
+  const snapshot=db,creating=secret!==null,application=Object.fromEntries(['site','hostChoice','start','end','purpose','gate'].map(id=>[id,byId(id).value]));
   directory.busy = true;
   updateDirectoryState();
   publishError.textContent = '';
   try {
-    if (location.origin !== 'https://visit-request-prep.pages.dev') throw new Error('Cloudflare 방문신청 페이지에서 저장해 주세요.');
-    if (!secret) throw new Error('공용 명부 암호를 입력하세요.');
-    const salt = directory.salt || crypto.getRandomValues(new Uint8Array(16));
-    const key = directory.key || await derive(secret,salt);
-    const ciphertext = await encrypt(snapshot,key,salt);
-    if (encoder.encode(ciphertext).length > 700000) throw new Error('명부 용량이 큽니다. 사용하지 않는 항목을 정리해 주세요.');
-    const response = await fetch(saveEndpoint, {
-      method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({password:secret,ciphertext,sha:directory.sha})
-    }).catch(() => { throw new Error('저장 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.'); });
-    if (response.status === 401) {
-      directoryPassword = '';
-      openPublishDialog();
-      throw new Error('공용 명부 암호가 일치하지 않습니다. 다시 입력하세요.');
-    }
-    if (response.status === 409) throw new Error('다른 직원이 먼저 저장했습니다. 변경을 확인한 뒤 최신 명부를 다시 열어 주세요.');
-    if (response.status === 503) throw new Error('저장 서버의 준비가 끝나지 않았습니다. 운영자에게 알려 주세요.');
-    if (response.status === 429) throw new Error('저장 요청이 너무 많습니다. 잠시 후 다시 시도하세요.');
-    if (!response.ok) throw new Error('공용 명부를 저장하지 못했습니다. 문제가 계속되면 운영자에게 알려 주세요.');
-    const result = await response.json();
-    if (!/^[a-f0-9]{40}$/.test(result.sha || '')) throw new Error('저장 결과를 확인할 수 없습니다. 최신 명부를 다시 열어 주세요.');
-    directoryPassword = secret;
+    if(creating&&!secret) throw new Error('새 명부 암호를 입력하세요.');
+    const salt=creating?crypto.getRandomValues(new Uint8Array(16)):directory.salt;
+    const key=creating?await derive(secret,salt):directory.key;
+    const token=creating?await credential(secret):directoryPassword;
+    const ciphertext=await encrypt({...snapshot,application,included:[...selected]},key,salt);
+    const result=await requestDirectory(creating?'create':'update',token,{ciphertext,sha:creating?null:directory.sha});
+    directoryPassword=token;
+    password.value='';
     Object.assign(directory,{loaded:true,sha:result.sha,key,salt,saved:snapshot});
-    if (publishDialog.open) publishDialog.close();
-    message('공용 명부를 GitHub에 저장했습니다. 직원들은 명부 열기로 최신 목록을 불러올 수 있습니다.');
-    byId('directoryState').textContent = '공용 명부 저장 완료';
+    if(publishDialog.open) publishDialog.close();
+    message(creating?'새 명부를 만들었습니다. 입력한 암호로 다시 열 수 있습니다.':'Cloudflare에 변경 사항을 저장했습니다.');
+
   } catch (error) {
     const detail = error.message || '공용 명부 저장 중 오류가 발생했습니다.';
     if (publishDialog.open) publishError.textContent = detail;
@@ -326,7 +339,7 @@ byId('lockDirectory').addEventListener('click',() => {
   Object.assign(directory,{loaded:false,sha:null,key:null,salt:null});
   password.value = '';
   replaceDirectory({hosts:[],guests:[]});
-  message('명부를 잠갔습니다.');
+  message('명부를 닫았습니다.');
 });
 
 // 기존 버전 사용자는 한 번만 암호화 파일로 옮길 수 있습니다.
@@ -462,7 +475,7 @@ guestForm.addEventListener('reset', () => {
 });
 function editGuest(guest) {
   editingGuest = guest.id;
-  for (const name of ['person','nationality','birth','phone']) field(guestForm, name).value = guest[name];
+  for (const name of ['person','nationality','birth','phone','note']) field(guestForm, name).value = guest[name] ?? "";
   field(guestForm, 'birthText').value = guest.birth;
   byId('items').replaceChildren();
   guest.items.forEach(addItem);
@@ -544,7 +557,7 @@ guestForm.addEventListener('reset', () => {
 guestForm.addEventListener('submit', event => {
   event.preventDefault();
   if (!syncBirth(true) || !syncPhone(true)) return;
-  const fields = Object.fromEntries(['person','nationality','birth','phone'].map(name => [name, field(guestForm,name).value.trim()]));
+  const fields = Object.fromEntries(['person','nationality','birth','phone','note'].map(name => [name, field(guestForm,name).value.trim()]));
   if (!fields.person) return message('방문자명을 입력하세요.', true);
   if (db.guests.some(g => g.id !== editingGuest && g.person === fields.person && g.birth === fields.birth && g.phone === fields.phone)) {
     return message('같은 이름, 생년월일, 연락처의 방문객이 이미 있습니다.', true);
@@ -563,19 +576,19 @@ guestForm.addEventListener('submit', event => {
 function renderGuests() {
   const active = db.guests.filter(guest => selected.has(guest.id));
   byId('guestCount').textContent = '(' + active.length + '명)';
-  byId('selected').textContent = active.length ? active.map(g => g.person).join(', ') : 'O로 선택한 방문객이 없습니다.';
+  byId('selected').textContent = active.length ? active.map(g => [g.person,g.birth,g.note||'—'].join(' / ')).join(' · ') : 'O로 선택한 방문객이 없습니다.';
   byId('guests').replaceChildren();
   for (const guest of db.guests) {
     const included = selected.has(guest.id);
     const choice = button(included ? 'O' : 'X', () => {
       if (included) selected.delete(guest.id); else selected.add(guest.id);
-      renderGuests();
+      changed(); renderGuests();
       byId('guests').querySelector('[data-selection="' + guest.id + '"]')?.focus();
     });
     choice.dataset.selection = guest.id;
     choice.setAttribute('aria-pressed', String(included));
     choice.setAttribute('aria-label', guest.person + (included ? ' 이번 방문에서 제외' : ' 이번 방문에 포함'));
-    byId('guests').append(row(guest.person, guest.nationality + ' / ' + guest.birth, choice,
+    byId('guests').append(row([guest.person,guest.birth,guest.note||'—'].join(' / '), guest.nationality, choice,
       button('수정', () => editGuest(guest)),
       button('삭제', () => {
         if (!confirm(guest.person + ' 방문객을 삭제할까요?')) return;
@@ -627,7 +640,9 @@ byId('run').addEventListener('click', () => {
   byId('review').click();
   window.open('https://visit.auto-hmg.io/', '_blank', 'noopener,noreferrer');
 });
-byId('application').addEventListener('input', invalidateReview);
+byId('start').value=byId('end').value=tomorrow();
+byId('application').addEventListener('input',()=>{invalidateReview();changed();});
+byId('application').addEventListener('change',changed);
 updatePageHeading();
 updateDirectoryState();
 renderHosts();
