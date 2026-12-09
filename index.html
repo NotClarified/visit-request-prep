@@ -25,7 +25,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <header><h1 id="pageHeading">사업장 방문신청 준비</h1><p>사업장과 피방문자를 선택하고, 이번에 방문하는 사람을 O로 표시하세요.</p><p id="storageStatus" role="status" class="status"></p></header>
 <section id="sharedDirectory">
 <h2>공유 명부</h2>
-<p>명부를 쓰려면 암호를 입력하고 <strong>명부 열기</strong>를 누르세요. 관리자는 목록을 수정한 뒤 <strong>변경 저장</strong>을 누르면 됩니다.</p>
+<p>명부를 쓰려면 암호를 입력하고 <strong>명부 열기</strong>를 누르세요. 목록을 수정한 뒤 <strong>변경 저장</strong>을 누르면 됩니다.</p>
 <label>명부 암호 <input id="directoryPassword" type="password" autocomplete="off" placeholder="새 명부는 8자 이상"></label>
 <div class="actions"><button id="openDirectory" class="primary">명부 열기</button><button id="publishDirectory">변경 저장</button><button id="lockDirectory">잠그기</button><button id="migrateDirectory" hidden>이 브라우저의 기존 명부 가져오기</button></div>
 <p id="directoryState" role="status">명부가 잠겨 있습니다.</p>
@@ -33,12 +33,9 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <form id="publishForm">
 <h2 id="publishTitle">공용 명부 변경 저장</h2>
 <p id="publishHint"></p>
-<label id="newSecretLabel">새 공용 명부 암호 <input id="publishPassword" type="password" autocomplete="new-password" placeholder="8자 이상"></label>
-<label>GitHub 저장 권한 토큰 <input id="githubToken" type="password" autocomplete="off" required></label>
-<p><a href="https://github.com/settings/personal-access-tokens/new?name=Visit%20directory%20publisher&amp;target_name=NotClarified&amp;expires_in=30&amp;contents=write" target="_blank" rel="noopener noreferrer">GitHub 저장 권한 토큰 만들기 ↗</a></p>
-<p>토큰은 <code>visit-request-prep</code> 저장소 한 곳과 <strong>Contents: Read and write</strong> 권한으로 설정하세요. 저장에 성공한 토큰은 이 탭을 닫거나 명부를 잠글 때까지 재사용합니다.</p>
+<label id="newSecretLabel">공용 명부 암호 <input id="publishPassword" type="password" autocomplete="new-password" placeholder="8자 이상"></label>
 <p id="publishError" role="status" class="error"></p>
-<div class="actions"><button class="primary" type="submit" id="confirmPublish">GitHub에 저장</button><button type="button" id="cancelPublish">취소</button></div>
+<div class="actions"><button class="primary" type="submit" id="confirmPublish">공용 명부 저장</button><button type="button" id="cancelPublish">취소</button></div>
 </form></dialog>
 </section>
 <section id="application">
@@ -138,8 +135,9 @@ const rounds = 600000;
 const repositoryFile = 'https://api.github.com/repos/NotClarified/visit-request-prep/contents/directory.enc.json';
 const publishDialog = byId('publishDialog');
 const publishError = byId('publishError');
-// 발급 토큰은 저장 성공 후에도 현재 탭이 열려 있는 동안에만 보관합니다.
-let tabToken = '';
+// 명부를 연 암호는 저장 인증에 사용하고 현재 탭 메모리에만 둡니다.
+let directoryPassword = '';
+const saveEndpoint = 'https://visit-request-directory.james911256.workers.dev/directory';
 
 function updateDirectoryState() {
   const pending = directory.saved !== db;
@@ -216,7 +214,7 @@ function operation(work) {
     directory.busy = true;
     updateDirectoryState();
     try {
-      if (!crypto.subtle) throw new Error('HTTPS의 GitHub Pages에서 열어 주세요.');
+      if (!crypto.subtle) throw new Error('HTTPS의 방문신청 페이지에서 열어 주세요.');
       await work();
     } catch (error) {
       if (error.name !== 'AbortError') message(error.message || '명부를 처리하지 못했습니다.',true);
@@ -248,22 +246,23 @@ byId('openDirectory').addEventListener('click',operation(async () => {
   if (!record) throw new Error('아직 공용 명부가 없습니다. 관리자가 명부를 저장하면 이곳에서 열 수 있습니다.');
   const result = await decrypt(decoder.decode(decoded(record.content)),secret);
   Object.assign(directory,{loaded:true,sha:record.sha,key:result.key,salt:result.salt});
+  directoryPassword = secret;
   replaceDirectory(result.data);
   message('공용 명부를 열었습니다.');
 }));
 function openPublishDialog() {
-  byId('newSecretLabel').hidden = directory.loaded;
-  byId('publishPassword').required = !directory.loaded;
+  byId('newSecretLabel').hidden = false;
+  byId('publishPassword').required = true;
   byId('publishHint').textContent = directory.loaded
-    ? '목록을 열 때 사용한 암호로 변경 내용을 암호화하여 바로 반영합니다.'
-    : '처음 저장할 공용 명부의 암호를 정하세요.';
+    ? '저장을 계속하려면 공용 명부 암호를 다시 입력하세요.'
+    : 'Cloudflare에 설정된 공용 명부 암호를 입력하세요.';
   publishError.textContent = '';
   byId('publishForm').reset();
   if (!publishDialog.open) publishDialog.showModal();
 }
 byId('publishDirectory').addEventListener('click',() => {
   if (directory.busy || directory.saved === db) return;
-  if (tabToken && directory.loaded) void publishChanges(tabToken);
+  if (directoryPassword) void publishChanges(directoryPassword);
   else openPublishDialog();
 });
 byId('cancelPublish').addEventListener('click',() => {
@@ -276,50 +275,42 @@ publishDialog.addEventListener('close',() => byId('publishForm').reset());
 
 byId('publishForm').addEventListener('submit',event => {
   event.preventDefault();
-  const input = byId('githubToken');
-  const token = input.value.trim();
+  const input = byId('publishPassword');
+  const secret = input.value;
   input.value = '';
-  void publishChanges(token);
+  void publishChanges(secret);
 });
-async function publishChanges(token) {
+async function publishChanges(secret) {
   if (directory.busy) return;
   const snapshot = db;
   directory.busy = true;
   updateDirectoryState();
   publishError.textContent = '';
   try {
-    if (location.origin !== 'https://notclarified.github.io') throw new Error('공개 방문신청 페이지에서 저장해 주세요.');
-    if (!token.startsWith('github_pat_')) throw new Error('이 저장소에만 권한을 부여한 GitHub 세부 권한 토큰을 입력하세요.');
-    const secretKey = directory.key || null;
+    if (location.origin !== 'https://visit-request-prep.pages.dev') throw new Error('Cloudflare 방문신청 페이지에서 저장해 주세요.');
+    if (!secret || (!directory.loaded && Array.from(secret).length < 8)) throw new Error('공용 명부 암호를 8자 이상 입력하세요.');
     const salt = directory.salt || crypto.getRandomValues(new Uint8Array(16));
-    const key = secretKey || await derive(getPassword(true),salt);
-    byId('publishPassword').value = '';
-    const current = await repositoryRecord();
-    if ((current?.sha ?? null) !== directory.sha) throw new Error('다른 사용자가 먼저 저장했습니다. 변경 내용을 확인한 뒤 최신 명부를 다시 열어 주세요.');
+    const key = directory.key || await derive(secret,salt);
     const ciphertext = await encrypt(snapshot,key,salt);
-    const bytes = encoder.encode(ciphertext);
-    if (bytes.length > 700000) throw new Error('명부 용량이 큽니다. 사용하지 않는 항목을 정리해 주세요.');
-    const commit = {
-      message:'공용 방문신청 명부 암호화 ' + (current ? '갱신' : '생성') +
-        '\n\n피방문자와 방문객 목록을 암호화한 directory.enc.json을 ' + (current ? '교체합니다.' : '추가합니다.'),
-      content:encoded(bytes),branch:'main'
-    };
-    if (current) commit.sha = current.sha;
-    const response = await fetch(repositoryFile, {
-      method:'PUT',credentials:'omit',redirect:'error',
-      headers:{Accept:'application/vnd.github+json','Content-Type':'application/json',Authorization:'Bearer '+token},
-      body:JSON.stringify(commit)
-    });
-    if (response.status === 401 || response.status === 403 || response.status === 404) {
-      tabToken = '';
+    if (encoder.encode(ciphertext).length > 700000) throw new Error('명부 용량이 큽니다. 사용하지 않는 항목을 정리해 주세요.');
+    const response = await fetch(saveEndpoint, {
+      method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({password:secret,ciphertext,sha:directory.sha})
+    }).catch(() => { throw new Error('저장 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.'); });
+    if (response.status === 401) {
+      directoryPassword = '';
       openPublishDialog();
-      throw new Error('토큰이 만료됐거나 이 저장소에 쓸 수 없습니다. 유효한 토큰을 입력하고 Contents 쓰기 권한을 확인하세요.');
+      throw new Error('공용 명부 암호가 일치하지 않습니다. 다시 입력하세요.');
     }
-    if (response.status === 409 || response.status === 422) throw new Error('GitHub에서 저장 충돌 또는 브랜치 제한을 보고했습니다. 최신 명부와 저장 권한을 확인하세요.');
-    if (!response.ok) throw new Error('GitHub에 저장하지 못했습니다.');
+    if (response.status === 409) throw new Error('다른 직원이 먼저 저장했습니다. 변경을 확인한 뒤 최신 명부를 다시 열어 주세요.');
+    if (response.status === 503) throw new Error('저장 서버의 준비가 끝나지 않았습니다. 운영자에게 알려 주세요.');
+    if (response.status === 429) throw new Error('저장 요청이 너무 많습니다. 잠시 후 다시 시도하세요.');
+    if (!response.ok) throw new Error('공용 명부를 저장하지 못했습니다. 문제가 계속되면 운영자에게 알려 주세요.');
     const result = await response.json();
-    tabToken = token;
-    Object.assign(directory,{loaded:true,sha:result.content.sha,key,salt,saved:snapshot});
+    if (!/^[a-f0-9]{40}$/.test(result.sha || '')) throw new Error('저장 결과를 확인할 수 없습니다. 최신 명부를 다시 열어 주세요.');
+    directoryPassword = secret;
+    Object.assign(directory,{loaded:true,sha:result.sha,key,salt,saved:snapshot});
     if (publishDialog.open) publishDialog.close();
     message('공용 명부를 GitHub에 저장했습니다. 직원들은 명부 열기로 최신 목록을 불러올 수 있습니다.');
     byId('directoryState').textContent = '공용 명부 저장 완료';
@@ -334,7 +325,7 @@ async function publishChanges(token) {
 }
 byId('lockDirectory').addEventListener('click',() => {
   if (directory.busy || !discardChanges()) return;
-  tabToken = '';
+  directoryPassword = '';
   Object.assign(directory,{loaded:false,sha:null,key:null,salt:null});
   password.value = '';
   replaceDirectory({hosts:[],guests:[]});
