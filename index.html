@@ -26,14 +26,14 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <section id="sharedDirectory">
 <h2>공유 명부</h2>
 <p>명부를 쓰려면 암호를 입력하고 <strong>명부 열기</strong>를 누르세요. 목록을 수정한 뒤 <strong>변경 저장</strong>을 누르면 됩니다.</p>
-<label>명부 암호 <input id="directoryPassword" type="password" autocomplete="off" placeholder="새 명부는 8자 이상"></label>
+<label>명부 암호 <input id="directoryPassword" type="password" autocomplete="off" placeholder="공용 명부 암호 입력"></label>
 <div class="actions"><button id="openDirectory" class="primary">명부 열기</button><button id="publishDirectory">변경 저장</button><button id="lockDirectory">잠그기</button><button id="migrateDirectory" hidden>이 브라우저의 기존 명부 가져오기</button></div>
 <p id="directoryState" role="status">명부가 잠겨 있습니다.</p>
 <dialog id="publishDialog" aria-labelledby="publishTitle">
 <form id="publishForm">
 <h2 id="publishTitle">공용 명부 변경 저장</h2>
 <p id="publishHint"></p>
-<label id="newSecretLabel">공용 명부 암호 <input id="publishPassword" type="password" autocomplete="new-password" placeholder="8자 이상"></label>
+<label id="newSecretLabel">공용 명부 암호 <input id="publishPassword" type="password" autocomplete="current-password" placeholder="공용 명부 암호 입력"></label>
 <p id="publishError" role="status" class="error"></p>
 <div class="actions"><button class="primary" type="submit" id="confirmPublish">공용 명부 저장</button><button type="button" id="cancelPublish">취소</button></div>
 </form></dialog>
@@ -201,12 +201,9 @@ function replaceDirectory(next) {
 function discardChanges() {
   return db === directory.saved || confirm('저장하지 않은 명부 변경을 버릴까요?');
 }
-function getPassword(isNew) {
-  const secret = isNew ? byId('publishPassword').value : password.value;
-  if (!secret || (isNew && Array.from(secret).length < 8)) {
-    throw new Error(isNew ? '새 명부 암호를 8자 이상 입력하세요.' : '명부 암호를 입력하세요.');
-  }
-  return secret;
+function getPassword() {
+  if (!password.value) throw new Error('명부 암호를 입력하세요.');
+  return password.value;
 }
 function operation(work) {
   return async () => {
@@ -241,7 +238,7 @@ async function repositoryRecord() {
 }
 byId('openDirectory').addEventListener('click',operation(async () => {
   if (!discardChanges()) return;
-  const secret = getPassword(false);
+  const secret = getPassword();
   const record = await repositoryRecord();
   if (!record) throw new Error('아직 공용 명부가 없습니다. 관리자가 명부를 저장하면 이곳에서 열 수 있습니다.');
   const result = await decrypt(decoder.decode(decoded(record.content)),secret);
@@ -288,7 +285,7 @@ async function publishChanges(secret) {
   publishError.textContent = '';
   try {
     if (location.origin !== 'https://visit-request-prep.pages.dev') throw new Error('Cloudflare 방문신청 페이지에서 저장해 주세요.');
-    if (!secret || (!directory.loaded && Array.from(secret).length < 8)) throw new Error('공용 명부 암호를 8자 이상 입력하세요.');
+    if (!secret) throw new Error('공용 명부 암호를 입력하세요.');
     const salt = directory.salt || crypto.getRandomValues(new Uint8Array(16));
     const key = directory.key || await derive(secret,salt);
     const ciphertext = await encrypt(snapshot,key,salt);
