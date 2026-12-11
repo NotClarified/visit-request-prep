@@ -42,15 +42,15 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <h2>신청 정보</h2>
 <div class="grid">
 <label>사업장 <select id="site"><optgroup label="기아"><option>AutoLand화성</option><option>AutoLand광명</option><option>AutoLand광주</option><option>기아 압구정</option></optgroup><optgroup label="현대자동차"><option>현대자동차 울산</option><option>현대자동차 전주</option><option>현대자동차 아산</option></optgroup></select></label>
-<label>저장한 피방문자 <select id="hostChoice"></select></label>
-<label>소속회사 <input id="company" readonly></label>
+</div><h3>피방문자 정보</h3><div class="grid"><label>방문부서 / 피방문자 <select id="hostChoice"></select></label>
+</div><p>공식 사이트에서는 부서명을 팀까지 입력하고 직함을 뺀 이름으로 피방문자 확인을 진행합니다.</p><h3>신청자 정보</h3><div class="grid"><label>소속회사 <input id="company" readonly></label>
 <label>회사주소 <input id="address" readonly></label>
 <label>방문 시작일 <input id="start" type="date" required></label>
 <label>방문 종료일 <input id="end" type="date" required></label>
 <label>방문목적 <select id="purpose" required><option value="">방문목적 선택</option><option>업무협의</option><option>납품</option><option>공사</option><option>A/S</option><option>품질협의</option><option>회의/교육</option><option>취재/촬영</option><option>노조업무</option><option>재고실사</option><option>품질수정</option></select></label>
 <label>면회실 <select id="gate" required><option value="">면회실 선택</option><option>정문</option><option>남문</option><option>후문</option></select></label>
 </div>
-<p id="siteNote">방문목적과 면회실 후보는 화성 화면에서 확인한 값입니다.</p>
+<details><summary>신청자 회사 설정</summary><form id="applicantSettings"><p>현재 선택한 피방문자를 방문할 때 사용할 신청자 회사입니다.</p><div class="grid"><label>소속회사 <input name="company" required></label><label>회사주소 <input name="address" required></label></div><button type="submit">신청자 회사 설정 저장</button></form></details><p id="siteNote">방문목적과 면회실 후보는 화성 화면에서 확인한 값입니다.</p>
 <fieldset><legend>신청 단계 동의</legend>
 <ul class="fixed-consent">
 <li><span aria-hidden="true">✓</span> 방문신청 약관 동의</li>
@@ -62,7 +62,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <section>
 <h2>사업장별 피방문자 관리</h2>
 <form id="hostForm">
-<div class="grid"><label>사업장 <select name="site" id="hostSite"></select></label><label>방문부서 <input name="department" required></label><label>피방문자 <input name="person" required></label><label>소속회사 <input name="company" value="우진에프에이" required></label><label>회사주소 <input name="address" value="경기도 시흥시" required></label></div>
+<div class="grid"><label>사업장 <select name="site" id="hostSite"></select></label><label>방문부서 <input name="department" required></label><label>피방문자 <input name="person" required></label></div>
 <div class="actions"><button class="primary" type="submit">피방문자 저장</button><button type="reset">입력 초기화</button></div>
 </form>
 <h3>저장된 방문부서와 피방문자</h3>
@@ -391,15 +391,13 @@ function renderHosts(preferred = hostChoice.value) {
   byId('hosts').replaceChildren();
   for (const host of entries) hostChoice.add(new Option(host.department + ' / ' + host.person, host.id));
   for (const host of db.hosts) {
-    const detail = [host.site, host.department, host.company, host.address].filter(Boolean).join(' / ');
+    const detail = [host.site, host.department].filter(Boolean).join(' / ');
     byId('hosts').append(row(host.person, detail,
       button('수정', () => {
         editingHost = host.id;
         hostSite.value = host.site;
         field(hostForm, 'department').value = host.department;
         field(hostForm, 'person').value = host.person;
-        field(hostForm, 'company').value = host.company ?? field(hostForm, 'company').defaultValue;
-        field(hostForm, 'address').value = host.address ?? field(hostForm, 'address').defaultValue;
         field(hostForm, 'department').focus();
       }),
       button('삭제', () => {
@@ -416,23 +414,35 @@ function renderHosts(preferred = hostChoice.value) {
 }
 function applyHostCompany() {
   const host = db.hosts.find(entry => entry.id === hostChoice.value && entry.site === site.value);
-  byId('company').value = host?.company ?? '';
-  byId('address').value = host?.address ?? '';
+  byId('company').value = host?.company ?? '우진에프에이';
+  byId('address').value = host?.address ?? '경기도 시흥시';
+  const settings = byId('applicantSettings');
+  for (const name of ['company','address']) field(settings,name).value = byId(name).value;
+  settings.querySelector('button').disabled = !host;
   invalidateReview();
 }
+// 기존 명부의 피방문자별 신청자 회사 설정을 보존합니다.
+byId('applicantSettings').addEventListener('submit', event => {
+  event.preventDefault();
+  const company = field(event.currentTarget,'company').value.trim();
+  const address = field(event.currentTarget,'address').value.trim();
+  if (!hostChoice.value || !company || !address) return message('피방문자를 선택하고 신청자 회사와 주소를 입력하세요.',true);
+  const hosts = db.hosts.map(host => host.id === hostChoice.value ? {...host,company,address} : host);
+  save({...db,hosts},'신청자 회사 설정을 저장했습니다.');
+  applyHostCompany();
+});
 hostChoice.addEventListener('change', applyHostCompany);
 hostForm.addEventListener('reset', () => { editingHost = ''; });
 hostForm.addEventListener('submit', event => {
   event.preventDefault();
   const department = field(hostForm, 'department').value.trim();
   const person = field(hostForm, 'person').value.trim();
-  const company = field(hostForm, 'company').value.trim();
-  const address = field(hostForm, 'address').value.trim();
-  if (!department || !person || !company || !address) return message('방문부서, 피방문자, 소속회사, 회사주소를 모두 입력하세요.', true);
+  if (!department || !person) return message('방문부서와 피방문자를 입력하세요.', true);
   if (db.hosts.some(h => h.id !== editingHost && h.site === hostSite.value && h.department === department && h.person === person)) {
     return message('이미 이 사업장에 저장된 피방문자입니다.', true);
   }
-  const host = {id: editingHost || newId(), site: hostSite.value, department, person, company, address};
+  const previous = db.hosts.find(entry => entry.id === editingHost);
+  const host = {...previous, id: editingHost || newId(), site: hostSite.value, department, person};
   const hosts = editingHost ? db.hosts.map(h => h.id === host.id ? host : h) : [...db.hosts, host];
   save({...db, hosts}, '피방문자를 저장했습니다.');
   hostForm.reset();
@@ -638,7 +648,8 @@ byId('review').addEventListener('click', () => {
 byId('run').addEventListener('click', () => {
   if (!prepareRequest()) return;
   byId('review').click();
-  window.open('https://visit.auto-hmg.io/', '_blank', 'noopener,noreferrer');
+  const officialUrl = site.value === 'AutoLand화성' ? 'https://visit.kia.co.kr:444/hs/index.do' : 'https://visit.auto-hmg.io/';
+  window.open(officialUrl, '_blank', 'noopener,noreferrer');
 });
 byId('start').value=byId('end').value=tomorrow();
 byId('application').addEventListener('input',()=>{invalidateReview();changed();});
