@@ -18,6 +18,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;margin:12px 0 0;padding:
 .item{border-bottom:1px solid var(--line);padding:8px 0}
 output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-radius:8px;padding:12px}.status{min-height:1.55em}.error{color:#962e22}
 [hidden]{display:none!important}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #2c8162;outline-offset:2px}
+#selected table{width:100%;border-collapse:collapse;text-align:left;table-layout:fixed}#selected th,#selected td{padding:7px 8px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}#selected th:first-child{width:3.5em}#selected th:nth-child(2){width:24%}#selected th:nth-child(3){width:8em}#selected tbody tr:last-child td{border-bottom:0}@media(max-width:480px){#selected th,#selected td{padding:5px 2px}#selected th:first-child{width:2.4em}#selected th:nth-child(3){width:6.3em}}
 </style>
 </head>
 <body>
@@ -573,7 +574,18 @@ guestForm.addEventListener('submit', event => {
 function renderGuests() {
   const active = db.guests.filter(guest => selected.has(guest.id));
   byId('guestCount').textContent = '(' + active.length + '명)';
-  byId('selected').textContent = active.length ? active.map(g => [g.person,g.birth,g.note||'—'].join(' / ')).join(' · ') : 'O로 선택한 방문객이 없습니다.';
+  // 한 행이 한 방문객이며 비고가 길면 해당 셀 안에서 줄바꿈합니다.
+  const summary=byId('selected');summary.replaceChildren();
+  if(active.length){
+    const table=document.createElement('table');table.setAttribute('aria-label','이번 방문신청 방문객');
+    const header=table.createTHead().insertRow();
+    for(const label of ['순번','이름','생년월일','비고']){
+      const th=document.createElement('th');th.scope='col';th.textContent=label;header.append(th);
+    }
+    const body=table.createTBody();
+    active.forEach((g,i)=>{const row=body.insertRow();for(const value of [i+1,g.person,g.birth,g.note||'—'])row.insertCell().textContent=value;});
+    summary.append(table);
+  }else summary.textContent='O로 선택한 방문객이 없습니다.';
   byId('guests').replaceChildren();
   for (const guest of db.guests) {
     const included = selected.has(guest.id);
