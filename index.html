@@ -19,6 +19,9 @@ fieldset{border:1px solid var(--line);border-radius:8px;margin:12px 0 0;padding:
 output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-radius:8px;padding:12px}.status{min-height:1.55em}.error{color:#962e22}
 [hidden]{display:none!important}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #2c8162;outline-offset:2px}
 #selected table{width:100%;border-collapse:collapse;text-align:left;table-layout:fixed}#selected th,#selected td{padding:7px 8px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}#selected th:first-child{width:3.5em}#selected th:nth-child(2){width:24%}#selected th:nth-child(3){width:8em}#selected tbody tr:last-child td{border-bottom:0}@media(max-width:480px){#selected th,#selected td{padding:5px 2px}#selected th:first-child{width:2.4em}#selected th:nth-child(3){width:6.3em}}
+/* 검증을 요청한 뒤에만 해당 입력칸과 안내 문구를 강조합니다. */
+.request-invalid{outline:2px solid #b42318;outline-offset:1px;scroll-margin-block:24px}
+.request-hint{display:block;color:#a12218;font-size:.9rem;margin:4px 0 6px}
 </style>
 </head>
 <body>
@@ -110,7 +113,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 </section>
 <section>
 <h2>이번 방문신청 <span id="guestCount"></span></h2>
-<div id="selected" class="summary"></div>
+<div id="selected" class="summary" tabindex="-1"></div>
 <div class="actions"><button class="primary" id="review">신청 내용 확인</button><button type="button" id="run">실행 · 공식 예약 열기 ↗</button></div>
 <p>실행을 누르면 입력 내용을 확인하고 공식 예약 사이트를 새 탭에서 엽니다. 공식 사이트에서 신청서를 입력하고 제출하세요.</p>
 <output id="reviewResult" role="status"></output>
@@ -371,7 +374,11 @@ function row(label, detail, ...controls) {
 }
 const field = (form, name) => form.elements.namedItem(name);
 const reviewOutput = byId('reviewResult');
-function invalidateReview() { reviewOutput.textContent = ''; }
+let checkingRequest=false;
+function invalidateReview() {
+  reviewOutput.textContent='';
+  if(checkingRequest) validateRequest();
+}
 
 function renderHosts(preferred = hostChoice.value) {
   const entries = db.hosts.filter(host => host.site === site.value);
@@ -610,21 +617,48 @@ function renderGuests() {
   invalidateReview();
 }
 
+// 두 버튼과 입력 변경이 같은 규칙으로 표시와 해제를 처리합니다.
+const requestRules={
+  hostChoice:()=>!db.hosts.some(h=>h.id===hostChoice.value&&h.site===site.value)&&'방문부서 / 피방문자를 선택하세요. 목록이 비어 있으면 명부를 열거나 피방문자를 저장하세요.',
+  company:()=>!byId('company').value.trim()&&'신청자 회사 설정에서 소속회사를 저장하세요.',
+  address:()=>!byId('address').value.trim()&&'신청자 회사 설정에서 회사주소를 저장하세요.',
+  start:()=>!byId('start').value&&'방문 시작일을 입력하세요.',
+  end:()=>!byId('end').value?'방문 종료일을 입력하세요.':byId('start').value>byId('end').value&&'방문 종료일을 시작일과 같거나 이후로 선택하세요.',
+  purpose:()=>!byId('purpose').value&&'방문목적을 선택하세요.',
+  gate:()=>!byId('gate').value&&'면회실을 선택하세요.',
+  selected:()=>!db.guests.some(g=>selected.has(g.id))&&'방문객을 저장하거나 저장한 방문객에서 한 명 이상 O로 선택하세요.'
+};
+function validateRequest(){
+  const invalid=[],messages=[];
+  for(const [id,test] of Object.entries(requestRules)){
+    const control=byId(id),reason=test(),hintId='request-error-'+id;
+    let hint=byId(hintId);
+    control.classList.toggle('request-invalid',Boolean(reason));
+    if(reason){
+      if(!hint){
+        hint=document.createElement('small');hint.id=hintId;hint.className='request-hint';
+        if(control.closest('label'))control.closest('label').append(hint);
+        else control.insertAdjacentElement('afterend',hint);
+      }
+      hint.textContent=reason;control.setAttribute('aria-describedby',hintId);
+      control.setAttribute('aria-invalid','true');invalid.push(id);messages.push(reason);
+    }else if(hint){
+      hint.remove();control.removeAttribute('aria-invalid');control.removeAttribute('aria-describedby');
+    }
+  }
+  reviewOutput.className=invalid.length?'error':'';
+  reviewOutput.textContent=messages.join('\n');
+  return invalid;
+}
+
 // O인 방문객만 확인 목록에 포함합니다. 사이트로 정보를 전송하지 않습니다.
 function prepareRequest() {
   const values = Object.fromEntries(['company','address','start','end','purpose','gate'].map(id => [id, byId(id).value.trim()]));
   const host = db.hosts.find(entry => entry.id === hostChoice.value && entry.site === site.value);
   const guests = db.guests.filter(g => selected.has(g.id));
-  const errors = [];
-  if (!host) errors.push('피방문자를 선택하세요.');
-  if (Object.values(values).some(value => !value)) errors.push('신청 정보의 빈 칸을 채우세요.');
-  if (values.start && values.end && values.end < values.start) errors.push('방문 종료일은 시작일과 같거나 이후여야 합니다.');
-  if (!guests.length) errors.push('방문객을 한 명 이상 O로 선택하세요.');
-  if (errors.length) {
-    reviewOutput.textContent = errors.join('\n');
-    reviewOutput.className = 'error';
-    return null;
-  }
+  checkingRequest=true;
+  const invalid=validateRequest();
+  if(invalid.length){byId(invalid[0]).focus();return null;}
   return {version:1, site:site.value, host:{department:host.department,person:host.person}, ...values, agreements:{terms:true,collection:true,safety:true}, guests};
 }
 byId('review').addEventListener('click', () => {
@@ -652,7 +686,7 @@ byId('run').addEventListener('click', () => {
 });
 byId('start').value=byId('end').value=tomorrow();
 byId('application').addEventListener('input',()=>{invalidateReview();changed();});
-byId('application').addEventListener('change',changed);
+byId('application').addEventListener('change',()=>{invalidateReview();changed();});
 updatePageHeading();
 updateDirectoryState();
 loadCatalog().catch(e=>message(e.message,true));
