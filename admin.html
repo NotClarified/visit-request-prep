@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>공용 명부 관리</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f3;color:#17372a;font:16px/1.55 system-ui,"Malgun Gothic",sans-serif}main{max-width:780px;margin:auto;padding:32px 18px}h1{margin:12px 0}h2{font-size:21px;margin:0 0 12px}section{margin:16px 0;padding:22px;border:1px solid #d4e0d8;border-radius:14px;background:white}label{display:block;margin:12px 0;font-weight:600}input,select,textarea{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #adc9b6;border-radius:7px;background:#e6f4e9;font:inherit}button{background:#1d6045;color:white;border:0;border-radius:7px;padding:9px 16px;font:inherit;cursor:pointer}a{color:#1d6045}output{display:block;font-weight:600}button:disabled{opacity:.6}
+</style></head><body><main><a href="/">← 방문신청 준비</a><h1>공용 명부 관리</h1>
+<section id="login"><form id="auth"><label>관리자 암호<input id="admin" type="password" required autocomplete="off"></label><button>관리자 화면 열기</button></form></section>
+<div id="manage" hidden><button type="button" id="logout">관리 종료</button>
+<section><h2>명부 등록</h2><form id="register"><label>등록 방법<select name="mode"><option value="create">새 빈 명부 만들기</option><option value="link">기존 명부를 목록에 연결</option></select></label>
+<p>기존 명부는 사용하던 암호로 연결하세요. 직원 목록에는 이름과 설명이 표시됩니다.</p>
+<label>명부 이름<input name="name" maxlength="80" placeholder="밀양공장 리스트" required></label><label>설명<textarea name="description" maxlength="240" placeholder="밀양공장 방문 업무용" required></textarea></label><label>명부 암호<input name="secret" type="password" autocomplete="off" required></label><button id="registerButton">명부 생성</button></form></section>
+<section><h2>이름과 설명 수정</h2><form id="edit"><label>등록된 명부<select name="book" required></select></label><label>명부 이름<input name="name" required maxlength="80"></label><label>설명<textarea name="description" required maxlength="240"></textarea></label><button>변경 저장</button></form></section></div>
+<output id="notice" role="status"></output></main><script src="/directory-client.js"></script><script src="/admin.js"></script></body></html>

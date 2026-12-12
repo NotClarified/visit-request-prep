@@ -36,15 +36,18 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 </details></section>
 <section id="sharedDirectory">
 <h2>공유 명부</h2>
-<p>처음에는 신청 정보를 입력하고 피방문자와 방문객을 저장한 뒤 <b>명부 생성</b>을 누르세요. 기존 명부는 암호로 열고 수정 후 <b>변경 저장</b>을 누르세요.</p>
-<label>명부 암호 <input id="directoryPassword" type="password" autocomplete="off" placeholder="공용 명부 암호 입력"></label>
+<p><a href="/admin.html">명부 관리자 페이지</a></p>
+<div id="staffGate"><label>직원용 목록 암호<input id="staffSecret" type="password" autocomplete="off"></label><button id="listUnlock" type="button">목록 열기</button></div>
+<label>공용 명부<select id="bookChoice"><option value="">명부를 선택하세요</option><option value="legacy">기존 명부 · 암호로 열기</option></select></label>
+<p id="bookDescription"></p>
+<label>명부 암호 <input id="directoryPassword" disabled type="password" autocomplete="off" placeholder="공용 명부 암호 입력"></label>
 <div class="actions"><button id="openDirectory" class="primary">명부 열기</button><button id="createDirectory">명부 생성</button><button id="publishDirectory">변경 저장</button><button id="lockDirectory">명부 닫기</button><button id="migrateDirectory" hidden>이 브라우저의 기존 명부 가져오기</button></div>
 <p id="directoryState" role="status"></p><small>명부 닫기는 이 화면의 정보와 암호만 지웁니다. 저장된 명부는 유지됩니다.</small>
 <dialog id="publishDialog" aria-labelledby="publishTitle">
 <form id="publishForm">
 <h2 id="publishTitle">명부 생성</h2>
 <p id="publishHint"></p>
-<label id="newSecretLabel">새 명부 암호 <input id="publishPassword" type="password" autocomplete="new-password" placeholder="공용 명부 암호 입력"></label>
+<label>명부 이름<input id="draftName" maxlength="80" required></label><label>설명<input id="draftDescription" maxlength="240" required></label><label>관리자 암호<input type="password" id="draftAdmin" required autocomplete="off"></label><label id="newSecretLabel">새 명부 암호 <input id="publishPassword" type="password" autocomplete="new-password" placeholder="공용 명부 암호 입력"></label>
 <p id="publishError" role="status" class="error"></p>
 <div class="actions"><button class="primary" type="submit" id="confirmPublish">생성하기</button><button type="button" id="cancelPublish">취소</button></div>
 </form></dialog>
@@ -118,6 +121,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <label>수량 (EA) <input name="quantity" type="number" min="1" step="1" value="1" required></label>
 <label>시리얼번호 <input name="serial"></label>
 </div><div class="actions"><button type="button">이 물품 삭제</button></div></div></template>
+<script src="/directory-client.js"></script>
 <script>
 'use strict';
 
@@ -140,35 +144,18 @@ function message(text, error = false) {
 // 주소록은 메모리에만 유지하고, 공유 파일에는 인증된 암호문만 기록합니다.
 const directory = {loaded:false, saved:db, busy:false, sha:null, key:null, salt:null};
 const password = byId('directoryPassword');
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-const rounds = 600000;
-
 const publishDialog = byId('publishDialog');
 const publishError = byId('publishError');
 // 암호에서 파생한 인증값은 저장 인증에 사용하고 현재 탭 메모리에만 둡니다.
 let directoryPassword = '';
+let staffPassword='',activeList='',activeName='',catalog=[];
 // 명부를 찾는 인증값과 암호화 키를 별도로 만듭니다.
-async function credential(secret) {
- const material=await crypto.subtle.importKey('raw',encoder.encode(secret),'PBKDF2',false,['deriveBits']);
- return encoded(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encoder.encode('visit-request-prep/directory/v1'),iterations:rounds},material,256)));
-}
 // 현지 날짜 기준으로 월말과 연말을 처리합니다.
 function tomorrow(now=new Date()){
  const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
  return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
 }
 function changed(){db={...db};updateDirectoryState();}
-async function requestDirectory(action,token,extra={}){
- if(location.origin!=='https://visit-request-prep.pages.dev') throw new Error('상단 링크에서 Cloudflare 방문신청 페이지를 열어 주세요.');
- const response=await fetch('/directory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,token,...extra}),credentials:'omit',redirect:'error',cache:'no-store'})
- .catch(()=>{throw new Error('네트워크 연결을 확인하세요.');});
- const errors={404:'이 암호로 등록된 명부가 없습니다. 암호를 확인하세요.',409:action==='create'?'이미 사용 중인 암호입니다. 다른 암호를 입력하거나 기존 명부를 열어 주세요.':'다른 직원이 먼저 저장했습니다. 수정 내용을 따로 기록하고 최신 명부를 다시 열어 주세요.',413:'명부 용량이 너무 큽니다.',429:'요청이 많습니다. 잠시 후 다시 시도하세요.'};
- if(!response.ok) throw new Error(errors[response.status]||'명부 서버를 사용할 수 없습니다. 잠시 후 다시 시도하세요.');
- const result=await response.json();
- if(!result.sha) throw new Error('서버 응답을 확인할 수 없습니다.');
- return result;
-}
 if(location.hostname==='notclarified.github.io'){
  const link=document.createElement('a');
  link.href='https://visit-request-prep.pages.dev/';
@@ -179,54 +166,21 @@ if(location.hostname==='notclarified.github.io'){
 
 function updateDirectoryState() {
   const pending = directory.saved !== db;
-  byId('openDirectory').disabled = directory.busy;
-  byId('publishDirectory').disabled=directory.busy||!pending||!directory.loaded;
+  const choice=byId('bookChoice');choice.disabled=directory.busy;
+  password.disabled=directory.busy||!choice.value;
+  byId('openDirectory').disabled = directory.busy||!choice.value;
+  byId('publishDirectory').disabled=directory.busy||!pending||!directory.loaded||choice.value!==(activeList||'legacy');
   byId('createDirectory').disabled=directory.busy;
   byId('lockDirectory').disabled=directory.busy;
   for(const section of document.querySelectorAll('main > section:not(#sharedDirectory)')) section.inert=directory.busy;
   byId('confirmPublish').disabled = directory.busy;
   byId('directoryState').textContent = pending ? (directory.loaded?'변경 저장을 눌러 수정 내용을 반영하세요.':'명부 생성을 눌러 현재 내용을 저장하세요.')
-    : directory.loaded ? '공용 명부가 열려 있습니다.' : '열린 명부가 없습니다.';
+    : directory.loaded ? (activeName||'기존 명부')+' 명부가 열려 있습니다.' : '열린 명부가 없습니다.';
 }
 function save(next, description) {
   db = next;
   message(description + (directory.loaded?' 변경 저장을 누르세요.':' 명부 생성을 누르세요.'));
   updateDirectoryState();
-}
-function encoded(bytes) {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-function decoded(value) {
-  if (typeof value !== 'string') throw new Error('명부 파일 형식을 확인하세요.');
-  return Uint8Array.from(atob(value), value => value.charCodeAt(0));
-}
-async function derive(secret,salt) {
-  const material = await crypto.subtle.importKey('raw',encoder.encode(secret),'PBKDF2',false,['deriveKey']);
-  return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:rounds},material,
-    {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-}
-async function encrypt(directoryData, secretKey, salt) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cipher = await crypto.subtle.encrypt({name:'AES-GCM',iv},secretKey,encoder.encode(JSON.stringify(directoryData)));
-  return JSON.stringify({format:'visit-directory',version:1,salt:encoded(salt),iv:encoded(iv),data:encoded(new Uint8Array(cipher))});
-}
-async function decrypt(fileText,secret) {
-  const envelope = JSON.parse(fileText);
-  if (envelope.format !== 'visit-directory' || envelope.version !== 1) throw new Error('지원하는 명부 파일이 아닙니다.');
-  const salt = decoded(envelope.salt), iv = decoded(envelope.iv), bytes = decoded(envelope.data);
-  if (salt.length !== 16 || iv.length !== 12) throw new Error('명부 파일 형식을 확인하세요.');
-  const secretKey = await derive(secret,salt);
-  const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv},secretKey,bytes)
-    .catch(() => { throw new Error('암호가 다르거나 명부 파일이 손상됐습니다.'); });
-  const data = JSON.parse(decoder.decode(plain));
-  if (!Array.isArray(data.hosts) || !Array.isArray(data.guests) ||
-      data.hosts.some(h => !h || typeof h.id !== 'string' || typeof h.site !== 'string') ||
-      data.guests.some(g => !g || typeof g.id !== 'string' || !Array.isArray(g.items))) {
-    throw new Error('명부 데이터 형식을 확인하세요.');
-  }
-  return {data, key:secretKey, salt};
 }
 function replaceDirectory(next) {
   db = {...next, guests:next.guests.map(guest => ({...guest,...fixedGuestConsents}))};
@@ -274,14 +228,37 @@ function operation(work) {
   };
 }
 
+// 목록 자격증명은 현재 탭 메모리에만 보관합니다.
+async function loadCatalog(secret){
+ const {lists}=await requestDirectory('list',undefined,{staffPassword:secret});
+ staffPassword=secret;catalog=lists;
+ const select=byId('bookChoice');select.replaceChildren(new Option('명부를 선택하세요',''),...lists.map(b=>new Option(b.name,b.listId)),new Option('기존 명부 · 암호로 열기','legacy'));
+ if(directory.loaded)select.value=activeList||'legacy';
+ byId('staffGate').hidden=true;byId('bookDescription').textContent='';updateDirectoryState();
+}
+byId('listUnlock').addEventListener('click',operation(async()=>{
+ const input=byId('staffSecret');const secret=input.value;input.value='';
+ await loadCatalog(secret);message('목록에서 명부를 선택하세요.');
+}));
+byId('bookChoice').addEventListener('change',()=>{
+ const b=catalog.find(x=>x.listId===byId('bookChoice').value);
+ byId('bookDescription').textContent=b?.description||'';
+ if(directory.loaded&&byId('bookChoice').value!==(activeList||'legacy'))message('현재 열린 명부는 '+activeName+'입니다. 선택한 명부의 암호를 입력하고 명부 열기를 누르세요.');
+ password.value='';updateDirectoryState();if(!password.disabled)password.focus();
+});
 byId('openDirectory').addEventListener('click',operation(async () => {
   if (!discardChanges()) return;
   const secret = getPassword();
-  const token=await credential(secret); const record=await requestDirectory('open',token);
+  const choice=byId('bookChoice').value;
+  const book=catalog.find(b=>b.listId===choice);
+  if(!book&&choice!=='legacy')throw Error('명부를 먼저 선택하세요.');
+  const token=await credential(secret,book?.mode==='named'?book.listId:'');
+  const record=await requestDirectory('open',token,book?{listId:book.listId,staffPassword}:{});
+
 
   const result=await decrypt(record.ciphertext,secret);
   Object.assign(directory,{loaded:true,sha:record.sha,key:result.key,salt:result.salt});
-  directoryPassword=token;
+  directoryPassword=token;activeList=book?.listId||'';activeName=book?.name||'기존';
   replaceDirectory(result.data);
   message('공용 명부를 열었습니다.');
 }));
@@ -295,7 +272,7 @@ function openPublishDialog() {
   byId('publishForm').reset();
   if (!publishDialog.open) publishDialog.showModal();
 }
-byId('createDirectory').addEventListener('click',openPublishDialog);
+byId('createDirectory').addEventListener('click',()=>{if(!staffPassword){message('현재 입력 내용으로 명부를 만들려면 직원용 목록 암호로 목록을 먼저 여세요.',true);return;}openPublishDialog();});
 byId('publishDirectory').addEventListener('click',() => {
   if (directory.busy || directory.saved === db) return;
   if(directoryPassword) void publishChanges(null);
@@ -326,13 +303,16 @@ async function publishChanges(secret) {
     if(creating&&!secret) throw new Error('새 명부 암호를 입력하세요.');
     const salt=creating?crypto.getRandomValues(new Uint8Array(16)):directory.salt;
     const key=creating?await derive(secret,salt):directory.key;
-    const token=creating?await credential(secret):directoryPassword;
+    const listId=creating?crypto.randomUUID():activeList;
+    const token=creating?await credential(secret,listId):directoryPassword;
     const ciphertext=await encrypt({...snapshot,application,included:[...selected]},key,salt);
-    const result=await requestDirectory(creating?'create':'update',token,{ciphertext,sha:creating?null:directory.sha});
+    const result=await requestDirectory(creating?'create':'update',token,{ciphertext,sha:creating?null:directory.sha,...(listId?{listId,staffPassword}:{}),...(creating?{name:byId('draftName').value,description:byId('draftDescription').value,adminPassword:byId('draftAdmin').value}:{})});
     directoryPassword=token;
     password.value='';
     Object.assign(directory,{loaded:true,sha:result.sha,key,salt,saved:snapshot});
+    if(creating){activeList=listId;activeName=byId('draftName').value.trim();}
     if(publishDialog.open) publishDialog.close();
+    if(creating){await loadCatalog(staffPassword);byId('bookChoice').value=listId;byId('bookChoice').dispatchEvent(new Event('change'));}
     message(creating?'새 명부를 만들었습니다. 입력한 암호로 다시 열 수 있습니다.':'Cloudflare에 변경 사항을 저장했습니다.');
 
   } catch (error) {
@@ -346,7 +326,7 @@ async function publishChanges(secret) {
 }
 byId('lockDirectory').addEventListener('click',() => {
   if (directory.busy || !discardChanges()) return;
-  directoryPassword = '';
+  directoryPassword = '';activeList='';activeName='';
   Object.assign(directory,{loaded:false,sha:null,key:null,salt:null});
   password.value = '';
   replaceDirectory({hosts:[],guests:[]});
