@@ -49,7 +49,7 @@ export default {
   try{
    const data=await readBody(request);
    if(!data||typeof data!=='object')return reply(400);
-   const {action,token,ciphertext,sha,listId,adminPassword,staffPassword}=data;
+   const {action,token,ciphertext,sha,listId,adminPassword}=data;
    const admin=['adminList','create','link','rename'].includes(action);
    if(!admin&&!['list','open','update'].includes(action))return reply(400);
    const minute=Math.floor(Date.now()/60000),ip=await hexHash(minute+':'+request.headers.get('CF-Connecting-IP'));
@@ -57,17 +57,17 @@ export default {
    await db.prepare('DELETE FROM limits WHERE minute < ?').bind(minute-1).run();
    const count=await db.prepare('INSERT INTO limits VALUES(?,?,1) ON CONFLICT(ip) DO UPDATE SET hits=hits+1 RETURNING hits').bind(ip,minute).first();
    if(count.hits>60)return reply(429);
-   if(admin||action==='list'||listId!==undefined){
-    const secret=admin?env.DIRECTORY_ADMIN_PASSWORD:env.STAFF_LIST_PASSWORD;
+   if(admin){
+    const secret=env.DIRECTORY_ADMIN_PASSWORD;
     if(!secret)return reply(503,{reason:'role_unconfigured'});
-    if(!await authorized(admin?adminPassword:staffPassword,secret))return reply(401);
+    if(!await authorized(adminPassword,secret))return reply(401);
    }
    await db.prepare('CREATE TABLE IF NOT EXISTS books (id TEXT PRIMARY KEY, sha TEXT NOT NULL, ciphertext TEXT NOT NULL)').run();
    // 표시용 식별자와 기존 books 키를 분리합니다. 암호나 방문자 이름은 목록에 넣지 않습니다.
    await db.prepare("CREATE TABLE IF NOT EXISTS directory_catalog (listId TEXT PRIMARY KEY, bookId TEXT UNIQUE NOT NULL REFERENCES books(id), name TEXT UNIQUE NOT NULL, description TEXT NOT NULL, mode TEXT NOT NULL, revision TEXT NOT NULL)").run();
    if(action==='list'||action==='adminList'){
     const rows=await db.prepare('SELECT '+metadataFields+' FROM directory_catalog ORDER BY name,listId').all();
-    return reply(200,{lists:rows.results});
+    return reply(200,{lists:admin?rows.results:rows.results.map(({listId,name,description,mode})=>({listId,name,description,mode}))});
    }
    if(listId!==undefined&&!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(listId))return reply(400);
    const rev=crypto.randomUUID();

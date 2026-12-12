@@ -46,6 +46,6 @@ async function decrypt(fileText,secret) {
 async function requestDirectory(action,token,extra={}) {
  const response=await fetch('/directory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,token,...extra}),credentials:'omit',redirect:'error',cache:'no-store'}).catch(()=>{throw Error('서버에 연결할 수 없습니다. 네트워크를 확인하세요.');});
  const result=await response.json().catch(()=>({}));
- if(!response.ok){const messages={400:'이름·설명 또는 입력 형식을 확인하세요.',401:'목록 또는 관리자 암호를 확인하세요.',403:'운영 방문신청 사이트에서 다시 열어 주세요.',404:'선택한 명부와 암호가 일치하는지 확인하세요.',409:action==='update'?'다른 직원이 먼저 저장했습니다. 수정 내용을 보관하고 다시 여세요.':'같은 이름 또는 이미 연결된 명부입니다. 목록을 새로 열고 확인하세요.',413:'명부 용량이 너무 큽니다.',429:'요청이 많습니다. 잠시 후 다시 시도하세요.'};throw Error(result.reason==='role_unconfigured'?'운영 관리자가 Cloudflare에 접근 암호를 설정해야 합니다.':messages[response.status]||'서버 응답을 확인할 수 없습니다.');}
+ if(!response.ok){const messages={400:'이름·설명 또는 입력 형식을 확인하세요.',401:'관리자 암호를 확인하세요.',403:'운영 방문신청 사이트에서 다시 열어 주세요.',404:'선택한 명부와 암호가 일치하는지 확인하세요.',409:action==='update'?'다른 직원이 먼저 저장했습니다. 수정 내용을 보관하고 다시 여세요.':'같은 이름 또는 이미 연결된 명부입니다. 목록을 새로 열고 확인하세요.',413:'명부 용량이 너무 큽니다.',429:'요청이 많습니다. 잠시 후 다시 시도하세요.'};throw Error(result.reason==='role_unconfigured'?'운영 관리자가 Cloudflare에 접근 암호를 설정해야 합니다.':messages[response.status]||'서버 응답을 확인할 수 없습니다.');}
  return result;
 }

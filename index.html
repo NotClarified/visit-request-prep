@@ -37,7 +37,7 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <section id="sharedDirectory">
 <h2>공유 명부</h2>
 <p><a href="/admin.html">명부 관리자 페이지</a></p>
-<div id="staffGate"><label>직원용 목록 암호<input id="staffSecret" type="password" autocomplete="off"></label><button id="listUnlock" type="button">목록 열기</button></div>
+<p>목록에서 명부를 선택한 뒤 해당 명부 암호를 입력하세요.</p>
 <label>공용 명부<select id="bookChoice"><option value="">명부를 선택하세요</option><option value="legacy">기존 명부 · 암호로 열기</option></select></label>
 <p id="bookDescription"></p>
 <label>명부 암호 <input id="directoryPassword" disabled type="password" autocomplete="off" placeholder="공용 명부 암호 입력"></label>
@@ -148,7 +148,7 @@ const publishDialog = byId('publishDialog');
 const publishError = byId('publishError');
 // 암호에서 파생한 인증값은 저장 인증에 사용하고 현재 탭 메모리에만 둡니다.
 let directoryPassword = '';
-let staffPassword='',activeList='',activeName='',catalog=[];
+let activeList='',activeName='',catalog=[];
 // 명부를 찾는 인증값과 암호화 키를 별도로 만듭니다.
 // 현지 날짜 기준으로 월말과 연말을 처리합니다.
 function tomorrow(now=new Date()){
@@ -228,18 +228,14 @@ function operation(work) {
   };
 }
 
-// 목록 자격증명은 현재 탭 메모리에만 보관합니다.
-async function loadCatalog(secret){
- const {lists}=await requestDirectory('list',undefined,{staffPassword:secret});
- staffPassword=secret;catalog=lists;
+// 목록에는 이름과 설명만 표시하며 명부 데이터는 암호로 엽니다.
+async function loadCatalog(){
+ const {lists}=await requestDirectory('list');
+ catalog=lists;
  const select=byId('bookChoice');select.replaceChildren(new Option('명부를 선택하세요',''),...lists.map(b=>new Option(b.name,b.listId)),new Option('기존 명부 · 암호로 열기','legacy'));
  if(directory.loaded)select.value=activeList||'legacy';
- byId('staffGate').hidden=true;byId('bookDescription').textContent='';updateDirectoryState();
+ byId('bookDescription').textContent='';updateDirectoryState();
 }
-byId('listUnlock').addEventListener('click',operation(async()=>{
- const input=byId('staffSecret');const secret=input.value;input.value='';
- await loadCatalog(secret);message('목록에서 명부를 선택하세요.');
-}));
 byId('bookChoice').addEventListener('change',()=>{
  const b=catalog.find(x=>x.listId===byId('bookChoice').value);
  byId('bookDescription').textContent=b?.description||'';
@@ -253,7 +249,7 @@ byId('openDirectory').addEventListener('click',operation(async () => {
   const book=catalog.find(b=>b.listId===choice);
   if(!book&&choice!=='legacy')throw Error('명부를 먼저 선택하세요.');
   const token=await credential(secret,book?.mode==='named'?book.listId:'');
-  const record=await requestDirectory('open',token,book?{listId:book.listId,staffPassword}:{});
+  const record=await requestDirectory('open',token,book?{listId:book.listId}:{});
 
 
   const result=await decrypt(record.ciphertext,secret);
@@ -272,7 +268,7 @@ function openPublishDialog() {
   byId('publishForm').reset();
   if (!publishDialog.open) publishDialog.showModal();
 }
-byId('createDirectory').addEventListener('click',()=>{if(!staffPassword){message('현재 입력 내용으로 명부를 만들려면 직원용 목록 암호로 목록을 먼저 여세요.',true);return;}openPublishDialog();});
+byId('createDirectory').addEventListener('click',openPublishDialog);
 byId('publishDirectory').addEventListener('click',() => {
   if (directory.busy || directory.saved === db) return;
   if(directoryPassword) void publishChanges(null);
@@ -306,13 +302,13 @@ async function publishChanges(secret) {
     const listId=creating?crypto.randomUUID():activeList;
     const token=creating?await credential(secret,listId):directoryPassword;
     const ciphertext=await encrypt({...snapshot,application,included:[...selected]},key,salt);
-    const result=await requestDirectory(creating?'create':'update',token,{ciphertext,sha:creating?null:directory.sha,...(listId?{listId,staffPassword}:{}),...(creating?{name:byId('draftName').value,description:byId('draftDescription').value,adminPassword:byId('draftAdmin').value}:{})});
+    const result=await requestDirectory(creating?'create':'update',token,{ciphertext,sha:creating?null:directory.sha,...(listId?{listId}:{}),...(creating?{name:byId('draftName').value,description:byId('draftDescription').value,adminPassword:byId('draftAdmin').value}:{})});
     directoryPassword=token;
     password.value='';
     Object.assign(directory,{loaded:true,sha:result.sha,key,salt,saved:snapshot});
     if(creating){activeList=listId;activeName=byId('draftName').value.trim();}
     if(publishDialog.open) publishDialog.close();
-    if(creating){await loadCatalog(staffPassword);byId('bookChoice').value=listId;byId('bookChoice').dispatchEvent(new Event('change'));}
+    if(creating){await loadCatalog();byId('bookChoice').value=listId;byId('bookChoice').dispatchEvent(new Event('change'));}
     message(creating?'새 명부를 만들었습니다. 입력한 암호로 다시 열 수 있습니다.':'Cloudflare에 변경 사항을 저장했습니다.');
 
   } catch (error) {
@@ -647,6 +643,7 @@ byId('application').addEventListener('input',()=>{invalidateReview();changed();}
 byId('application').addEventListener('change',changed);
 updatePageHeading();
 updateDirectoryState();
+loadCatalog().catch(e=>message(e.message,true));
 renderHosts();
 applyHostCompany();
 renderGuests();
