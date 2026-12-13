@@ -12,6 +12,10 @@ async function refresh(secret,preferred){
  lists=result.lists;edit.elements.book.replaceChildren(...lists.map(b=>new Option(b.name,b.listId)));
  if(lists.some(b=>b.listId===preferred))edit.elements.book.value=preferred;
  register.elements.existing.replaceChildren(new Option('명부를 선택하세요',''),...lists.map(b=>new Option(b.name,b.listId)),new Option('아직 목록에 없는 기존 명부','legacy-unlisted'));
+ const manage=el('maintenance').elements.book,previousId=manage.value;
+ manage.replaceChildren(...lists.map(b=>new Option(b.name,b.listId)));
+ if(lists.some(b=>b.listId===(preferred||previousId)))manage.value=preferred||previousId;
+ showMaintenance();
  showSelected();edit.querySelector('button').disabled=!lists.length;
 }
 function handle(form,fn){
@@ -31,7 +35,7 @@ handle(el('auth'),async()=>{
 function clearPreview(){el('loadedBook').hidden=true;el('loadedGuests').replaceChildren();}
 register.elements.mode.onchange=()=>{
  const loading=register.elements.mode.value==='link';
- el('newFields').hidden=loading;register.elements.name.disabled=loading;register.elements.description.disabled=loading;
+ el('newFields').hidden=loading;register.elements.expires.disabled=loading;register.elements.name.disabled=loading;register.elements.description.disabled=loading;
  el('existingChoice').hidden=!loading;register.elements.existing.disabled=!loading;
  register.elements.secret.value='';el('registerButton').textContent=loading?'명부 불러오기':'명부 생성';clearPreview();
 };
@@ -62,7 +66,7 @@ handle(register,async()=>{
  const listId=crypto.randomUUID(),salt=crypto.getRandomValues(new Uint8Array(16));
  const token=await credential(secret,listId);
  const ciphertext=await encrypt({hosts:[],guests:[],included:[],application:{}},await derive(secret,salt),salt);
- await requestDirectory('create',token,{listId,name,description,ciphertext,adminPassword});
+ await requestDirectory('create',token,{listId,name,description,expiresOn:fields.expires.value,ciphertext,adminPassword});
  register.reset();register.elements.mode.onchange();await refresh(adminPassword,listId);return '새 명부를 생성했습니다.';
 });
 edit.elements.book.onchange=showSelected;
@@ -74,3 +78,38 @@ handle(edit,async()=>{
  await refresh(adminPassword,current.listId);return '이름과 설명을 저장했습니다.';
 });
 el('logout').onclick=()=>location.reload();
+
+const management=el('maintenance');
+function showMaintenance(){
+ const f=management.elements,current=lists.find(b=>b.listId===f.book.value);
+ const rotate=f.action.value==='rotate',setExpiry=f.action.value==='retention';
+ el('rotateFields').hidden=!rotate;el('expiryField').hidden=!setExpiry;
+ for(const box of [f.oldSecret,f.nextSecret,f.verify]){box.disabled=!rotate;box.value='';}
+ f.expiry.disabled=!setExpiry;f.expiry.required=setExpiry;f.expiry.value=current?.expiresOn||'';
+ el('maintenanceHint').textContent=current?'현재 보관 마지막 날 · '+(current.expiresOn||'미지정')+
+   (f.action.value==='retire'?' · 폐기하면 직원 목록과 서버 명부에서 제거됩니다.':''):'관리할 명부가 없습니다.';
+ management.querySelector('button').disabled=!current;
+}
+management.elements.book.onchange=management.elements.action.onchange=showMaintenance;
+handle(management,async()=>{
+ const f=management.elements,current=lists.find(b=>b.listId===f.book.value);
+ if(!current)throw Error('명부를 선택하세요.');
+ const meta={listId:current.listId,revision:current.revision,adminPassword};
+ if(f.action.value==='rotate'){
+   const old=f.oldSecret.value,next=f.nextSecret.value;
+   if(!next||next!==f.verify.value||old===next)throw Error('현재 암호와 다른 새 암호를 두 번 동일하게 입력하세요.');
+   const token=await credential(old,current.mode==='named'?current.listId:'');
+   const record=await requestDirectory('open',token,{listId:current.listId});
+   const {data}=await decrypt(record.ciphertext,old);
+   const salt=crypto.getRandomValues(new Uint8Array(16));
+   const encrypted=await encrypt(data,await derive(next,salt),salt);
+   await requestDirectory('rotate',token,{...meta,sha:record.sha,ciphertext:encrypted,newToken:await credential(next,current.listId)});
+ }else if(f.action.value==='retention'){
+   if(!f.expiry.value)throw Error('회사 기준에 맞는 마지막 보관일을 입력하세요.');
+   await requestDirectory('retention',undefined,{...meta,expiresOn:f.expiry.value});
+ }else{
+   if(!confirm('「'+current.name+'」 명부와 저장된 방문객을 영구 폐기할까요?'))return '폐기를 취소했습니다.';
+   await requestDirectory('retire',undefined,meta);
+ }
+ clearPreview();await refresh(adminPassword,current.listId);return '명부에 변경 사항을 적용했습니다.';
+});
