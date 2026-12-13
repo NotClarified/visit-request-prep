@@ -56,10 +56,12 @@ async function saveDirectory(action,token,body){
  }
 }
 // 목록·명부·관리 요청의 오류를 직원이 조치할 수 있는 문구로 바꿉니다.
-async function requestDirectory(action,token,extra={}) {
- const response=await fetch('/directory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,token,...extra}),credentials:'omit',redirect:'error',cache:'no-store'}).catch(()=>{throw new DirectoryResponseUnknown('서버 응답을 받지 못했습니다. 편집 내용을 보관하고 네트워크를 확인하세요.');});
+async function requestDirectory(action,token,extra={},signal) {
+ const response=await fetch('/directory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,token,...extra}),signal,credentials:'omit',redirect:'error',cache:'no-store'}).catch(()=>{throw new DirectoryResponseUnknown('서버 응답을 받지 못했습니다. 편집 내용을 보관하고 네트워크를 확인하세요.');});
  const result=await response.json().catch(()=>null);
- if(!response.ok){const messages={400:'이름·설명 또는 입력 형식을 확인하세요.',401:'관리자 암호를 확인하세요.',403:'운영 방문신청 사이트에서 다시 열어 주세요.',404:'선택한 명부와 암호가 일치하는지 확인하세요.',409:action==='retire'?'명부가 변경되어 폐기하지 않았습니다. 최신 내용을 확인하고 다시 결정하세요.':action==='check'?'열어 둔 뒤 명부가 변경됐습니다. 수정 내용을 보관하고 명부를 다시 여세요.':action==='update'?'다른 직원이 먼저 저장했습니다. 수정 내용을 보관하고 다시 여세요.':'같은 이름 또는 이미 연결된 명부입니다. 목록을 새로 열고 확인하세요.',413:'명부 용량이 너무 큽니다.',429:'요청이 많습니다. '+(Number(response.headers.get('Retry-After'))||60)+'초 뒤 다시 시도하세요.'};throw Error(result?.reason==='expiry'?'회사 기준에 맞는 오늘 이후 보관일을 입력하세요.':result?.reason==='role_unconfigured'?'운영 관리자가 Cloudflare에 접근 암호를 설정해야 합니다.':messages[response.status]||'서버 응답을 확인할 수 없습니다.');}
+ if(!response.ok){const messages={400:'이름·설명 또는 입력 형식을 확인하세요.',401:'관리자 암호를 확인하세요.',403:'운영 방문신청 사이트에서 다시 열어 주세요.',404:'선택한 명부와 암호가 일치하는지 확인하세요.',409:action==='retire'?'명부가 변경되어 폐기하지 않았습니다. 최신 내용을 확인하고 다시 결정하세요.':action==='check'?'열어 둔 뒤 명부가 변경됐습니다. 수정 내용을 보관하고 명부를 다시 여세요.':action==='update'?'다른 직원이 먼저 저장했습니다. 수정 내용을 보관하고 다시 여세요.':'같은 이름 또는 이미 연결된 명부입니다. 목록을 새로 열고 확인하세요.',413:'명부 용량이 너무 큽니다.',429:'요청이 많습니다. '+(Number(response.headers.get('Retry-After'))||60)+'초 뒤 다시 시도하세요.'};const reasons={name_taken:'같은 이름의 명부가 있습니다. 다른 이름을 입력하세요.',revision_changed:'다른 관리자가 먼저 변경했습니다. 내 초안과 최신 저장값을 비교한 후 다시 저장하세요.',directory_gone:'명부가 폐기되었거나 보관기간이 끝났습니다. 초안을 복사할 수 있습니다.'};
+ const error=new Error(reasons[result?.reason]||(result?.reason==='expiry'?'회사 기준에 맞는 오늘 이후 보관일을 입력하세요.':result?.reason==='role_unconfigured'?'운영 관리자가 Cloudflare에 접근 암호를 설정해야 합니다.':messages[response.status]||'서버 응답을 확인할 수 없습니다.'));
+ error.reason=result?.reason;error.latest=result?.latest;throw error;}
  // 작업별 성공 증거가 없으면 화면을 저장 완료로 바꾸지 않습니다.
  const valid=action==='list'||action==='adminList'?Array.isArray(result?.lists):
    ['open','create','update'].includes(action)?typeof result?.sha==='string'&&result.sha.length>0&&(action!=='open'||typeof result.ciphertext==='string'&&result.ciphertext.length>0):result?.ok===true;

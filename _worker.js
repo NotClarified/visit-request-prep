@@ -114,8 +114,16 @@ export default {
    }
    if(action==='rename'){
     if(!listId||typeof data.revision!=='string')return reply(400);
-    const result=await db.prepare('UPDATE directory_catalog SET name=?,description=?,revision=? WHERE listId=? AND revision=?').bind(name,description,rev,listId,data.revision).run();
-    return reply(result.meta.changes===1?200:409);
+    // 이름 중복, 동시 수정, 이미 사라진 명부를 서로 다른 원인으로 반환합니다.
+    try{
+      const result=await db.prepare('UPDATE directory_catalog SET name=?,description=?,revision=? WHERE listId=? AND revision=?').bind(name,description,rev,listId,data.revision).run();
+      if(result.meta.changes===1)return reply(200);
+    }catch(error){
+      if(/UNIQUE constraint failed: directory_catalog\.name/i.test(String(error)+' '+String(error.cause)))return reply(409,{reason:'name_taken'});
+      throw error;
+    }
+    const latest=await db.prepare('SELECT listId,name,description,revision FROM directory_catalog WHERE listId=?').bind(listId).first();
+    return latest?reply(409,{reason:'revision_changed',latest}):reply(404,{reason:'directory_gone'});
    }
    if(typeof token!=='string'||!/^[/A-Za-z0-9+]{43}=$/.test(token))return reply(400);
    const id=await hexHash(token);

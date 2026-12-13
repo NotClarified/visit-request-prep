@@ -2,21 +2,42 @@
 const el=id=>document.getElementById(id);
 const register=el('register'),edit=el('edit');
 let adminPassword='',lists=[],busy=false;
+let editBase=null,editGone=false;
+let preview=null,previewGeneration=0,previewTimer;
+const retireChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('visit-directory-retired'):null;
+function editingDraft(){
+ return editBase&&(editGone||edit.elements.name.value!==editBase.name||edit.elements.description.value!==editBase.description||!el('editComparison').hidden);
+}
 // 메타데이터만 사용하며 관리자 권한만으로 방문객을 열 수 없습니다.
 function showSelected(){
  const current=lists.find(b=>b.listId===edit.elements.book.value);
+ editBase=current||null;editGone=false;
+ el('editComparison').textContent='';el('editComparison').hidden=true;
+ edit.querySelector('button').disabled=!current;edit.querySelector('button').textContent='변경 저장';
  edit.elements.name.value=current?.name||'';edit.elements.description.value=current?.description||'';
 }
 async function refresh(secret,preferred){
  const result=await requestDirectory('adminList',undefined,{adminPassword:secret});
+ const preserve=editingDraft(),existing=register.elements.existing.value;
+ const editId=preserve?editBase.listId:(preferred||edit.elements.book.value);
  lists=result.lists;edit.elements.book.replaceChildren(...lists.map(b=>new Option(b.name,b.listId)));
- if(lists.some(b=>b.listId===preferred))edit.elements.book.value=preferred;
+ if(preserve&&!lists.some(b=>b.listId===editId)){
+   markEditGone();
+   edit.elements.book.add(new Option(editBase.name+' (사용 종료)',editId));
+ }
+ if([...edit.elements.book.options].some(o=>o.value===editId))edit.elements.book.value=editId;
  register.elements.existing.replaceChildren(new Option('명부를 선택하세요',''),...lists.map(b=>new Option(b.name,b.listId)),new Option('아직 목록에 없는 기존 명부','legacy-unlisted'));
+ if([...register.elements.existing.options].some(o=>o.value===existing))register.elements.existing.value=existing;
+ if(preview){
+   const entry=lists.find(b=>b.listId===preview.listId);
+   if(!entry||entry.bodySha!==preview.sha)clearPreview();
+   else el('loadedTitle').textContent=entry.name;
+ }
  const manage=el('maintenance').elements.book,previousId=manage.value;
  manage.replaceChildren(...lists.map(b=>new Option(b.name,b.listId)));
  if(lists.some(b=>b.listId===(preferred||previousId)))manage.value=preferred||previousId;
  showLegacyExpiry();showMaintenance();
- showSelected();edit.querySelector('button').disabled=!lists.length;
+ if(!preserve)showSelected();
 }
 function handle(form,fn){
  form.addEventListener('submit',async e=>{
@@ -32,7 +53,28 @@ handle(el('auth'),async()=>{
  return '관리자 화면을 열었습니다.';
 });
 // 모드에 따라 사용하지 않는 입력란은 검증에서도 제외합니다.
-function clearPreview(){el('loadedBook').hidden=true;el('loadedGuests').replaceChildren();}
+function clearPreview(){
+ previewGeneration++;preview=null;clearTimeout(previewTimer);
+ el('loadedBook').hidden=true;el('loadedTitle').textContent='';el('loadedCounts').textContent='';
+ el('loadedGuests').replaceChildren();
+}
+// 다른 PC의 폐기·만료도 열린 미리보기에 반영합니다. 상태를 확인할 수 없으면 화면을 지웁니다.
+async function verifyPreview(){
+ const shown=preview;
+ if(!shown||shown.checking)return;
+ clearTimeout(previewTimer);shown.checking=true;
+ try{await requestDirectory('check',shown.token,{listId:shown.listId,sha:shown.sha},AbortSignal.timeout(4000));}
+ catch{if(preview===shown){clearPreview();el('notice').textContent='명부 상태가 변경됐거나 확인할 수 없어 미리보기를 닫았습니다.';}}
+ finally{shown.checking=false;if(preview===shown)previewTimer=setTimeout(verifyPreview,3000);}
+}
+function invalidateRetired(id){
+ if(preview?.listId===id||register.elements.existing.value===id)clearPreview();
+}
+if(retireChannel)retireChannel.onmessage=e=>invalidateRetired(e.data);
+window.addEventListener('pagehide',clearPreview);
+window.addEventListener('offline',clearPreview);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearPreview();else void verifyPreview();});
+window.addEventListener('focus',verifyPreview);
 register.elements.mode.onchange=()=>{
  const loading=register.elements.mode.value==='link';
  el('newFields').hidden=loading;register.elements.expires.disabled=loading;register.elements.name.disabled=loading;register.elements.description.disabled=loading;
@@ -48,6 +90,7 @@ handle(register,async()=>{
  const fields=register.elements,secret=fields.secret.value;
  if(fields.mode.value==='link'){
   clearPreview();
+  const generation=previewGeneration;
   const current=lists.find(b=>b.listId===fields.existing.value);
   if(!current&&fields.existing.value!=='legacy-unlisted')throw Error('명부를 선택하세요.');
   const token=await credential(secret,current?.mode==='named'?current.listId:'');
@@ -59,7 +102,13 @@ handle(register,async()=>{
    await requestDirectory('link',token,{adminPassword,name,expiresOn:fields.legacyExpires.value,description:'기존 명부에서 연결'});
    await refresh(adminPassword);fields.existing.value=lists.find(b=>b.name===name).listId;
   }
-  fields.secret.value='';el('loadedTitle').textContent=name;
+  const listId=fields.existing.value;
+  // 해독 중 닫기·폐기 통지를 받았거나 다른 PC가 이미 폐기한 결과는 표시하지 않습니다.
+  await requestDirectory('check',token,{listId,sha:record.sha});
+  fields.secret.value='';
+  if(generation!==previewGeneration)return '미리보기가 닫혔습니다. 다시 불러오세요.';
+  preview={listId,sha:record.sha,token};previewTimer=setTimeout(verifyPreview,3000);
+  el('loadedTitle').textContent=name;
   el('loadedCounts').textContent='피방문자 '+data.hosts.length+'명 · 방문객 '+data.guests.length+'명';
   const rows=data.guests.map(g=>{const li=document.createElement('li');li.textContent=[g.person,g.birth,g.note].filter(Boolean).join(' / ');return li;});
   el('loadedGuests').replaceChildren(...rows);el('loadedBook').hidden=false;
@@ -73,13 +122,33 @@ handle(register,async()=>{
  await saveDirectory('create',token,{listId,name,description,expiresOn:fields.expires.value,ciphertext,adminPassword});
  register.reset();register.elements.mode.onchange();await refresh(adminPassword,listId);return '새 명부를 생성했습니다.';
 });
-edit.elements.book.onchange=showSelected;
+function markEditGone(){
+ editGone=true;edit.querySelector('button').disabled=true;
+ el('editComparison').hidden=false;
+ el('editComparison').textContent='이 명부는 폐기되었거나 보관기간이 끝났습니다. 입력 중이던 이름과 설명은 복사할 수 있습니다.';
+}
+edit.elements.book.onchange=()=>{
+ if(editingDraft()&&!confirm('작성 중인 이름과 설명을 버리고 전환할까요?')){edit.elements.book.value=editBase.listId;return;}
+ showSelected();
+};
 handle(edit,async()=>{
- const current=lists.find(b=>b.listId===edit.elements.book.value);
- if(!current)throw Error('등록된 명부를 선택하세요.');
+ const current=editBase;
+ if(!current||editGone)throw Error('저장할 명부를 선택하세요.');
  try{await requestDirectory('rename',undefined,{adminPassword,listId:current.listId,revision:current.revision,name:edit.elements.name.value,description:edit.elements.description.value});}
- catch(error){await refresh(adminPassword,current.listId);throw error;}
- await refresh(adminPassword,current.listId);return '이름과 설명을 저장했습니다.';
+ catch(error){
+   // 같은 명부의 최신 버전만 명시적 재저장의 기준으로 삼고 편집란은 보존합니다.
+   const latest=error.latest;
+   if(error.reason==='revision_changed'&&latest?.listId===current.listId&&latest.revision){
+     editBase={...current,...latest};
+     lists=lists.map(b=>b.listId===current.listId?{...b,...latest}:b);
+     el('editComparison').hidden=false;
+     el('editComparison').textContent='최신 저장 이름 · '+latest.name+'\n최신 저장 설명 · '+latest.description;
+     edit.querySelector('button').textContent='초안으로 다시 저장';
+   }
+   if(error.reason==='directory_gone'){invalidateRetired(current.listId);markEditGone();}
+   throw error;
+ }
+ editBase=null;await refresh(adminPassword,current.listId);return '이름과 설명을 저장했습니다.';
 });
 el('logout').onclick=()=>location.reload();
 
@@ -115,6 +184,7 @@ handle(management,async()=>{
    if(!confirm('「'+current.name+'」 명부와 저장된 방문객을 영구 폐기할까요?'))return '폐기를 취소했습니다.';
    try{await requestDirectory('retire',undefined,{...meta,sha:current.bodySha});}
    catch(error){await refresh(adminPassword,current.listId);throw error;}
+   invalidateRetired(current.listId);retireChannel?.postMessage(current.listId);
  }
  clearPreview();await refresh(adminPassword,current.listId);return '명부에 변경 사항을 적용했습니다.';
 });

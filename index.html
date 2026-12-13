@@ -218,7 +218,7 @@ function replaceDirectory(next) {
   site.value=app.site||site.options[0].value;
   if(!site.value) site.selectedIndex=0;
   site.dispatchEvent(new Event('change'));
-  hostSite.value=site.value;
+  hostSite.value=site.value;hostBaseline=hostFields();
   renderHosts(app.hostChoice||'');
   for(const id of ['start','end']) byId(id).value=app[id]||tomorrow();
   if(byId('start').value<localDay()) checkingRequest=true;
@@ -233,7 +233,11 @@ function replaceDirectory(next) {
 function guestFields(){return JSON.stringify([...new FormData(guestForm)]);}
 const emptyGuestFields=guestFields();
 let guestBaseline=emptyGuestFields;
-function unsavedChanges(){return db!==directory.saved||guestFields()!==guestBaseline;}
+// 피방문자의 사업장·부서·이름도 입력을 시작한 시점과 비교합니다.
+function hostFields(){return JSON.stringify([...new FormData(hostForm)]);}
+const emptyHostFields=hostFields();
+let hostBaseline=emptyHostFields;
+function unsavedChanges(){return db!==directory.saved||guestFields()!==guestBaseline||hostFields()!==hostBaseline;}
 function discardChanges() {
   return !unsavedChanges() || confirm('저장하지 않은 명부 변경을 버릴까요?');
 }
@@ -422,10 +426,13 @@ function renderHosts(preferred = hostChoice.value) {
     const detail = [host.site, host.department].filter(Boolean).join(' / ');
     byId('hosts').append(row(host.person, detail,
       button('수정', () => {
+        if(editingHost===host.id)return;
+        if(hostFields()!==hostBaseline&&!confirm('작성 중인 피방문자 변경을 버리고 전환할까요?'))return;
         editingHost = host.id;
         hostSite.value = host.site;
         field(hostForm, 'department').value = host.department;
         field(hostForm, 'person').value = host.person;
+        hostBaseline=hostFields();
         field(hostForm, 'department').focus();
       }),
       button('삭제', () => {
@@ -460,7 +467,7 @@ byId('applicantSettings').addEventListener('submit', event => {
   applyHostCompany();
 });
 hostChoice.addEventListener('change', applyHostCompany);
-hostForm.addEventListener('reset', () => { editingHost = ''; });
+hostForm.addEventListener('reset', () => { editingHost = '';hostBaseline=emptyHostFields; });
 hostForm.addEventListener('submit', event => {
   event.preventDefault();
   const department = field(hostForm, 'department').value.trim();
@@ -474,7 +481,7 @@ hostForm.addEventListener('submit', event => {
   const hosts = editingHost ? db.hosts.map(h => h.id === host.id ? host : h) : [...db.hosts, host];
   save({...db, hosts}, '피방문자를 저장했습니다.');
   hostForm.reset();
-  hostSite.value = host.site;
+  hostSite.value = host.site;hostBaseline=hostFields();
   const previousHost = hostChoice.value;
   renderHosts(host.site === site.value ? host.id : previousHost);
   if (host.site === site.value || previousHost !== hostChoice.value) applyHostCompany();
@@ -513,6 +520,8 @@ guestForm.addEventListener('reset', () => {
   byId('items').replaceChildren();
 });
 function editGuest(guest) {
+  if(editingGuest===guest.id)return;
+  if(guestFields()!==guestBaseline&&!confirm('작성 중인 방문객 변경을 버리고 전환할까요?'))return;
   editingGuest = guest.id;
   for (const name of ['person','nationality','birth','phone','note']) field(guestForm, name).value = guest[name] ?? "";
   field(guestForm, 'birthText').value = guest.birth;
