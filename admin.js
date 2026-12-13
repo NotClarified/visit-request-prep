@@ -15,7 +15,7 @@ async function refresh(secret,preferred){
  const manage=el('maintenance').elements.book,previousId=manage.value;
  manage.replaceChildren(...lists.map(b=>new Option(b.name,b.listId)));
  if(lists.some(b=>b.listId===(preferred||previousId)))manage.value=preferred||previousId;
- showMaintenance();
+ showLegacyExpiry();showMaintenance();
  showSelected();edit.querySelector('button').disabled=!lists.length;
 }
 function handle(form,fn){
@@ -37,9 +37,13 @@ register.elements.mode.onchange=()=>{
  const loading=register.elements.mode.value==='link';
  el('newFields').hidden=loading;register.elements.expires.disabled=loading;register.elements.name.disabled=loading;register.elements.description.disabled=loading;
  el('existingChoice').hidden=!loading;register.elements.existing.disabled=!loading;
- register.elements.secret.value='';el('registerButton').textContent=loading?'명부 불러오기':'명부 생성';clearPreview();
+ register.elements.secret.value='';el('registerButton').textContent=loading?'명부 불러오기':'명부 생성';clearPreview();showLegacyExpiry();
 };
-register.elements.existing.onchange=clearPreview;
+function showLegacyExpiry(){
+ const needed=register.elements.mode.value==='link'&&register.elements.existing.value==='legacy-unlisted';
+ el('legacyExpiry').hidden=!needed;register.elements.legacyExpires.disabled=!needed;
+}
+register.elements.existing.onchange=()=>{clearPreview();showLegacyExpiry();};
 handle(register,async()=>{
  const fields=register.elements,secret=fields.secret.value;
  if(fields.mode.value==='link'){
@@ -52,7 +56,7 @@ handle(register,async()=>{
   let name=current?.name;
   if(!current){
    name='기존 명부 '+crypto.randomUUID().slice(0,8);
-   await requestDirectory('link',token,{adminPassword,name,description:'기존 명부에서 연결'});
+   await requestDirectory('link',token,{adminPassword,name,expiresOn:fields.legacyExpires.value,description:'기존 명부에서 연결'});
    await refresh(adminPassword);fields.existing.value=lists.find(b=>b.name===name).listId;
   }
   fields.secret.value='';el('loadedTitle').textContent=name;
@@ -66,7 +70,7 @@ handle(register,async()=>{
  const listId=crypto.randomUUID(),salt=crypto.getRandomValues(new Uint8Array(16));
  const token=await credential(secret,listId);
  const ciphertext=await encrypt({hosts:[],guests:[],included:[],application:{}},await derive(secret,salt),salt);
- await requestDirectory('create',token,{listId,name,description,expiresOn:fields.expires.value,ciphertext,adminPassword});
+ await saveDirectory('create',token,{listId,name,description,expiresOn:fields.expires.value,ciphertext,adminPassword});
  register.reset();register.elements.mode.onchange();await refresh(adminPassword,listId);return '새 명부를 생성했습니다.';
 });
 edit.elements.book.onchange=showSelected;
@@ -109,7 +113,8 @@ handle(management,async()=>{
    await requestDirectory('retention',undefined,{...meta,expiresOn:f.expiry.value});
  }else{
    if(!confirm('「'+current.name+'」 명부와 저장된 방문객을 영구 폐기할까요?'))return '폐기를 취소했습니다.';
-   await requestDirectory('retire',undefined,meta);
+   try{await requestDirectory('retire',undefined,{...meta,sha:current.bodySha});}
+   catch(error){await refresh(adminPassword,current.listId);throw error;}
  }
  clearPreview();await refresh(adminPassword,current.listId);return '명부에 변경 사항을 적용했습니다.';
 });

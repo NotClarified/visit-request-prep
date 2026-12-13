@@ -1,7 +1,7 @@
 // Pages의 정적 파일은 그대로 제공하고 명부 요청만 D1에서 처리합니다.
 const encoder=new TextEncoder();
 const maxDocument=700000;
-function reply(status,data={},headers={}){
+function reply(status,data={ok:status===200},headers={}){
  return Response.json(data,{status,headers:{'Cache-Control':'no-store',...headers}});
 }
 async function readBody(request) {
@@ -62,7 +62,7 @@ export default {
    if(!data||typeof data!=='object')return reply(400);
    const {action,token,ciphertext,sha,listId,adminPassword}=data;
    const admin=['adminList','create','link','rename','rotate','retire','retention'].includes(action);
-   if(!admin&&!['list','open','update'].includes(action))return reply(400);
+   if(!admin&&!['list','open','check','update'].includes(action))return reply(400);
    const minute=Math.floor(Date.now()/60000);
    const client=minute+':'+request.headers.get('CF-Connecting-IP');
    const bucket=admin?'admin':action==='update'?'write':'read';
@@ -71,7 +71,7 @@ export default {
    await db.prepare('DELETE FROM limits WHERE minute < ?').bind(minute-1).run();
    const count=await db.prepare('INSERT INTO limits VALUES(?,?,1) ON CONFLICT(ip) DO UPDATE SET hits=hits+1 RETURNING hits').bind(ip,minute).first();
    if(count.hits>({read:600,write:180,admin:120})[bucket])return limited();
-   const checkAuth=admin||action==='open';
+   const checkAuth=admin||action==='open'||action==='check';
    if(checkAuth&&(await db.prepare('SELECT hits FROM limits WHERE ip=?').bind(failureKey).first())?.hits>=20)return limited();
    async function denied(status){
      await db.prepare('INSERT INTO limits VALUES(?,?,1) ON CONFLICT(ip) DO UPDATE SET hits=hits+1').bind(failureKey,minute).run();
@@ -90,18 +90,20 @@ export default {
    await db.prepare('CREATE TRIGGER IF NOT EXISTS retire_directory AFTER DELETE ON directory_catalog BEGIN DELETE FROM books WHERE id=OLD.bookId; DELETE FROM retention WHERE listId=OLD.listId; END').run();
    await db.prepare('DELETE FROM directory_catalog WHERE listId IN (SELECT listId FROM retention WHERE expiresOn < ?)').bind(businessDay()).run();
    if(action==='list'||action==='adminList'){
-    const rows=await db.prepare('SELECT '+metadataFields+', (SELECT expiresOn FROM retention r WHERE r.listId=directory_catalog.listId) AS expiresOn FROM directory_catalog ORDER BY name,listId').all();
+    const rows=await db.prepare('SELECT '+metadataFields+(admin?', (SELECT sha FROM books b WHERE b.id=directory_catalog.bookId) AS bodySha':'')+', (SELECT expiresOn FROM retention r WHERE r.listId=directory_catalog.listId) AS expiresOn FROM directory_catalog ORDER BY name,listId').all();
     return reply(200,{lists:admin?rows.results:rows.results.map(({listId,name,description,mode})=>({listId,name,description,mode}))});
    }
    if(listId!==undefined&&!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(listId))return reply(400);
    const rev=crypto.randomUUID();
    const name=typeof data.name==='string'?data.name.trim():'',description=typeof data.description==='string'?data.description.trim():'';
    if(['create','link','rename'].includes(action)&&(!name||name.length>80||description.length>240||typeof data.description!=='string'))return reply(400);
-   if(['create','retention'].includes(action)&&!validExpiry(data.expiresOn))return reply(400,{reason:'expiry'});
+   if(['create','link','retention'].includes(action)&&!validExpiry(data.expiresOn))return reply(400,{reason:'expiry'});
    if(['retire','retention'].includes(action)){
      if(!listId||typeof data.revision!=='string')return reply(400);
      if(action==='retire'){
-       const result=await db.prepare('DELETE FROM directory_catalog WHERE listId=? AND revision=?').bind(listId,data.revision).run();
+       // 직원의 본문 변경도 같은 삭제 조건 안에서 검사합니다.
+       if(typeof sha!=='string'||!sha)return reply(409);
+       const result=await db.prepare('DELETE FROM directory_catalog WHERE listId=? AND revision=? AND bookId IN (SELECT id FROM books WHERE sha=?)').bind(listId,data.revision,sha).run();
        return reply(result.meta.changes===1?200:409);
      }
      const result=await db.batch([
@@ -133,7 +135,8 @@ export default {
    }
    if(action==='link'){
     if(!await db.prepare('SELECT 1 FROM books WHERE id=?').bind(id).first())return reply(404);
-    await insertCatalog.bind(crypto.randomUUID(),id,name,description,'legacy',rev).run();
+    const linkedId=crypto.randomUUID();
+    await db.batch([insertCatalog.bind(linkedId,id,name,description,'legacy',rev),db.prepare('INSERT INTO retention VALUES(?,?)').bind(linkedId,data.expiresOn)]);
     return reply(200);
    }
    if(action==='create'){
@@ -145,6 +148,12 @@ export default {
    if(listId){
     if(!await db.prepare('SELECT 1 FROM directory_catalog WHERE listId=? AND bookId=?').bind(listId,id).first())return denied(404);
    }else if(await db.prepare("SELECT 1 FROM directory_catalog WHERE bookId=? AND mode='named'").bind(id).first())return reply(404);
+   // 자동입력 직전에 현재 암호와 저장 버전을 확인합니다.
+   if(action==='check'){
+    const row=await db.prepare('SELECT sha FROM books WHERE id=?').bind(id).first();
+    if(!row)return denied(404);
+    return reply(row.sha===sha?200:409);
+   }
    if(action==='open'){
     const row=await db.prepare('SELECT sha,ciphertext FROM books WHERE id=?').bind(id).first();
     return row?reply(200,row):denied(404);
