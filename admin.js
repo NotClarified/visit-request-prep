@@ -150,7 +150,13 @@ handle(edit,async()=>{
  }
  editBase=null;await refresh(adminPassword,current.listId);return '이름과 설명을 저장했습니다.';
 });
-el('logout').onclick=()=>location.reload();
+el('logout').onclick=()=>{
+ // 관리 정보를 먼저 지우고 직원용 준비 화면으로 이동합니다.
+ clearPreview();adminPassword='';lists=[];editBase=null;
+ el('manage').hidden=true;el('login').hidden=false;
+ for(const form of document.forms)form.reset();
+ location.replace('./');
+};
 
 const management=el('maintenance');
 function showMaintenance(){
