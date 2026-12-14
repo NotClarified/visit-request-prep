@@ -21,6 +21,8 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 #selected{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}
 /* 검증을 요청한 뒤에만 해당 입력칸과 안내 문구를 강조합니다. */
 .request-invalid{outline:2px solid #b42318;outline-offset:1px;scroll-margin-block:24px}
+#reviewResult:not(:empty){margin-top:10px;padding:10px 12px;background:#f2f7f3;border-left:4px solid var(--brand)}
+#reviewResult.error:not(:empty){border-color:#b42318;background:#fff2f0}
 .request-hint{display:block;color:#a12218;font-size:.9rem;margin:4px 0 6px}
 </style>
 </head>
@@ -38,6 +40,11 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <p>Edge에서 안전수칙 창이 멈추면 압축을 푼 폴더의 <b>Edge 방문신청 열기.cmd</b>로 준비 페이지를 일반 창에서 여세요. 회사 정책으로 개발자 모드가 잠겨 있으면 사내 IT의 승인된 설치 절차를 이용하세요.</p>
 <p>이전 버전 사용자는 기존 확장 폴더에 새 파일을 덮어쓴 뒤 확장 관리 화면에서 도우미의 <b>새로고침</b>을 누르고 이 준비 페이지도 새로고침하세요.</p>
 </details></section>
+<dialog id="helperMissing" aria-labelledby="helperMissingTitle">
+<h2 id="helperMissingTitle">이 창에서 자동입력 도우미를 찾지 못했습니다</h2>
+<p>도우미를 설치한 Chrome 또는 Edge의 일반 창에서 이 페이지를 여세요. 이미 설치했다면 확장 관리에서 도우미가 켜져 있고 이 사이트에서 실행할 수 있는지 확인한 뒤 페이지를 새로고침하세요.</p>
+<div class="actions"><button type="button" id="showInstall" class="primary">설치 방법 보기</button><button type="button" id="dismissInstall">닫기</button></div>
+</dialog>
 <section id="sharedDirectory">
 <h2>공유 명부</h2>
 <p><a href="/admin.html">명부 관리자 페이지</a></p>
@@ -103,8 +110,9 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <h2>이번 방문신청 <span id="guestCount"></span></h2>
 <div id="selected" class="summary" tabindex="-1"></div>
 <div class="actions"><button class="primary" id="review">신청 내용 확인</button><button type="button" id="run">실행 · 공식 신청서 자동입력</button></div>
+<output id="reviewResult" role="status" aria-live="polite"></output>
 <p>실행 확인창에서 이번 방문의 동의를 확인하고 입력 시작을 누르세요. 도우미가 공식 신청서를 채우면 내용을 검토하고 마지막 신청하기를 직접 누르세요.</p>
-<output id="reviewResult" role="status"></output>
+
 </section>
 </main>
 <template id="itemTemplate"><div class="item"><div class="grid">
@@ -195,7 +203,7 @@ function updateDirectoryState() {
   byId('publishDirectory').disabled=directory.busy||!pending||!directory.loaded||choice.value!==(activeList||'legacy');
   byId('createDirectory').disabled=directory.busy||!applicationBookMatches();
   byId('lockDirectory').disabled=directory.busy;
-  for(const id of ['review','run']) byId(id).disabled=directory.busy||!applicationBookMatches();
+  // 확인과 실행은 클릭할 수 있게 두고, 명부가 준비되지 않았으면 해당 버튼 옆에 이유를 표시합니다.
   for(const section of document.querySelectorAll('main > section:not(#sharedDirectory)')) section.inert=directory.busy;
   byId('confirmPublish').disabled = directory.busy;
   byId('directoryState').textContent = pending ? (directory.loaded?'변경 저장을 눌러 수정 내용을 반영하세요.':'명부 생성을 눌러 현재 내용을 저장하세요.')
@@ -698,9 +706,11 @@ function validateRequest(){
 
 // O인 방문객만 확인 목록에 포함합니다. 사이트로 정보를 전송하지 않습니다.
 function prepareRequest(version) {
-  if(version!=='0.3.4'){message('확장 프로그램을 0.3.4로 업데이트하고 페이지를 새로고침하세요.',true);return null;}
+  // 실행한 위치에서 바로 복구 방법을 읽을 수 있게 표시합니다.
+  const stopRequest=reason=>{reviewOutput.className='error';reviewOutput.textContent=reason;return null;};
+  if(version!=='0.3.4')return stopRequest('확장 프로그램을 0.3.4로 업데이트하고 준비 페이지를 새로고침하세요.');
   if(directory.busy||!applicationBookMatches()){
-    message('선택한 명부를 먼저 열거나 현재 열린 명부를 다시 선택하세요.',true);return null;
+    return stopRequest(directory.busy?'명부 처리 중입니다. 끝나면 다시 실행하세요.':'선택한 명부의 암호를 입력하고 명부 열기를 누르세요. 현재 열린 명부를 사용하려면 목록에서 다시 선택하세요.');
   }
   const values = Object.fromEntries(['company','address','start','end','purpose','gate'].map(id => [id, byId(id).value.trim()]));
   const host = db.hosts.find(entry => entry.id === hostChoice.value && entry.site === site.value);
@@ -713,12 +723,17 @@ function prepareRequest(version) {
 // 확인창을 열 때와 실제 전송 직전에 같은 명부·선택·입력값인지 검사합니다.
 async function verifiedRequest(version,previous){
  const data=prepareRequest(version);
- if(!data)throw Error('신청 정보와 선택한 명부를 확인하세요.');
+ if(!data)throw Error(reviewOutput.textContent||'신청 정보를 확인하세요.');
  const snapshot=JSON.stringify([activeList,directory.sha,data]);
  if(previous&&snapshot!==previous)throw Error('확인 중 신청 정보가 바뀌었습니다. 실행을 다시 눌러 주세요.');
  if(directory.loaded){
    const token=directoryPassword;
-   await requestDirectory('check',token,{...(activeList?{listId:activeList}:{}),sha:directory.sha});
+   reviewOutput.className='';reviewOutput.textContent='열어 둔 명부의 최신 상태를 확인하는 중입니다…';
+   try{
+     await requestDirectory('check',token,{...(activeList?{listId:activeList}:{}),sha:directory.sha},AbortSignal.timeout(10000));
+   }catch(error){
+     reviewOutput.className='error';reviewOutput.textContent=error.message;throw error;
+   }
    if(token!==directoryPassword)throw Error('열린 명부가 바뀌었습니다. 다시 실행하세요.');
  }
  const latest=prepareRequest(version);
@@ -741,6 +756,12 @@ byId('review').addEventListener('click', () => {
   reviewOutput.textContent = lines.join('\n');
 });
 // 확장 프로그램이 실행 클릭을 받지 못한 경우 설치·업데이트 안내를 표시합니다.
+const helperMissing=byId('helperMissing');
+byId('dismissInstall').onclick=()=>helperMissing.close();
+byId('showInstall').onclick=()=>{
+  helperMissing.close();const details=byId('extension-install').querySelector('details');
+  details.open=true;details.querySelector('summary').focus();details.scrollIntoView({block:'start'});
+};
 byId('run').addEventListener('click', () => {
   if(!prepareRequest('0.3.4'))return;
   reviewOutput.className='error';
@@ -751,6 +772,7 @@ byId('run').addEventListener('click', () => {
   reviewOutput.textContent='자동입력 도우미 0.3.4를 이 브라우저에 설치하거나 업데이트하고 준비 페이지를 새로고침하세요.';
   const link=document.createElement('a');link.href='#extension-install';link.textContent='도우미 설치 안내';
   reviewOutput.append(document.createElement('br'),link);
+  if(!helperMissing.open)helperMissing.showModal();
 });
 byId('start').value=byId('end').value=tomorrow();
 byId('application').addEventListener('input',()=>{invalidateReview();changed();});
