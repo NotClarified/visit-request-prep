@@ -45,6 +45,7 @@ function handle(form,fn){
   el('login').inert=true;el('manage').inert=true;
   try{el('notice').textContent=await fn();}catch(err){el('notice').textContent=err.message;}
   finally{busy=false;el('login').inert=false;el('manage').inert=false;}
+  if(form===el('copyForm'))el('notice').scrollIntoView({block:'center'});
  });
 }
 handle(el('auth'),async()=>{
@@ -54,7 +55,7 @@ handle(el('auth'),async()=>{
 });
 // 모드에 따라 사용하지 않는 입력란은 검증에서도 제외합니다.
 function clearPreview(){
- previewGeneration++;preview=null;clearTimeout(previewTimer);
+ closeCopy();previewGeneration++;preview=null;clearTimeout(previewTimer);
  el('loadedBook').hidden=true;el('loadedTitle').textContent='';el('loadedCounts').textContent='';
  el('loadedGuests').replaceChildren();
 }
@@ -73,7 +74,7 @@ function invalidateRetired(id){
 if(retireChannel)retireChannel.onmessage=e=>invalidateRetired(e.data);
 window.addEventListener('pagehide',clearPreview);
 window.addEventListener('offline',clearPreview);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)clearPreview();else void verifyPreview();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&el('copyArea').hidden)clearPreview();else void verifyPreview();});
 window.addEventListener('focus',verifyPreview);
 register.elements.mode.onchange=()=>{
  const loading=register.elements.mode.value==='link';
@@ -107,7 +108,7 @@ handle(register,async()=>{
   await requestDirectory('check',token,{listId,sha:record.sha});
   fields.secret.value='';
   if(generation!==previewGeneration)return '미리보기가 닫혔습니다. 다시 불러오세요.';
-  preview={listId,sha:record.sha,token};previewTimer=setTimeout(verifyPreview,3000);
+  preview={listId,sha:record.sha,token,data};previewTimer=setTimeout(verifyPreview,3000);
   el('loadedTitle').textContent=name;
   el('loadedCounts').textContent='피방문자 '+data.hosts.length+'명 · 방문객 '+data.guests.length+'명';
   const rows=data.guests.map(g=>{const li=document.createElement('li');li.textContent=[g.person,g.birth,g.note].filter(Boolean).join(' / ');return li;});
@@ -194,3 +195,49 @@ handle(management,async()=>{
  }
  clearPreview();await refresh(adminPassword,current.listId);return '명부에 변경 사항을 적용했습니다.';
 });
+
+// 복사본은 현재 탭의 메모리에서만 편집하고 원본 저장 권한을 넘기지 않습니다.
+function closeCopy(){
+ el('copyFrame').replaceChildren();
+ el('copyForm').reset();
+ el('copyArea').hidden=true;
+ el('copyStart').hidden=false;
+ el('loadedGuests').hidden=false;
+ register.inert=false;
+}
+el('copyCancel').onclick=()=>{if(confirm('작성 중인 복사본을 닫을까요?'))closeCopy();};
+el('copyStart').onclick=()=>{
+ const source=preview;
+ if(!source||busy)return;
+ const frame=document.createElement('iframe');
+ frame.title='복사본의 신청 정보와 방문객 편집';
+ frame.style.cssText='width:100%;height:65vh;border:0';
+ frame.onload=()=>{
+   if(source!==preview||!frame.isConnected)return;
+   frame.contentWindow.loadCopyDraft(source.data);
+   el('copyForm').querySelector('button').disabled=false;
+ };
+ el('copyForm').querySelector('button').disabled=true;
+ el('copyForm').elements.description.value=lists.find(x=>x.listId===source.listId)?.description||'';
+ register.inert=true;
+ el('copyStart').hidden=true;el('loadedGuests').hidden=true;el('copyArea').hidden=false;
+ frame.src='/';el('copyFrame').replaceChildren(frame);
+};
+handle(el('copyForm'),async()=>{
+ const source=preview,fields=el('copyForm').elements;
+ if(!source)throw Error('원본 명부를 다시 불러오세요.');
+ const data=el('copyFrame').firstElementChild.contentWindow.readCopyDraft();
+ const name=fields.name.value.trim(),description=fields.description.value.trim();
+ if(!name||!description)throw Error('새 명부 이름과 설명을 입력하세요.');
+ const secret=fields.secret.value,listId=crypto.randomUUID();
+ const salt=crypto.getRandomValues(new Uint8Array(16));
+ const token=await credential(secret,listId);
+ const ciphertext=await encrypt(data,await derive(secret,salt),salt);
+ await requestDirectory('check',source.token,{listId:source.listId,sha:source.sha});
+ if(source!==preview)throw Error('원본 명부 상태를 다시 확인하세요.');
+ await saveDirectory('create',token,{listId,name,description,expiresOn:fields.expires.value,ciphertext,adminPassword});
+ clearPreview();
+ try{await refresh(adminPassword,listId);}catch{return '새 명부가 저장되었습니다. 목록을 다시 열어 주세요.';}
+ return '✓ 새 명부 「'+name+'」가 저장되었습니다.';
+});
+onBusinessDayChange(()=>{if(adminPassword)refresh(adminPassword).catch(()=>{el('notice').textContent='보관일 확인을 위해 목록을 새로 열어 주세요.';});});

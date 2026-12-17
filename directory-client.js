@@ -68,3 +68,19 @@ async function requestDirectory(action,token,extra={},signal) {
  if(!valid)throw new DirectoryResponseUnknown('서버의 처리 결과를 확인할 수 없습니다. 이 화면의 편집 내용을 보관하고 다른 탭에서 명부 상태를 확인하세요.');
  return result;
 }
+
+// 한국 날짜가 바뀌면 목록을 다시 받습니다. 절전 후 복귀한 탭도 확인합니다.
+function onBusinessDayChange(refresh){
+ const day=86400000;
+ const now=()=>Date.now()+9*3600000;
+ let last=Math.floor(now()/day),timer;
+ function check(){
+   clearTimeout(timer);
+   const current=Math.floor(now()/day);
+   if(current!==last){last=current;refresh();}
+   timer=setTimeout(check,day-now()%day+500);
+ }
+ document.addEventListener('visibilitychange',check);
+ window.addEventListener('pageshow',check);
+ check();
+}

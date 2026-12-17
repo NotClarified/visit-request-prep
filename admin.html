@@ -3,11 +3,21 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f6f3;color:#17372a;font:16px/1.55 system-ui,"Malgun Gothic",sans-serif}main{max-width:780px;margin:auto;padding:32px 18px}h1{margin:12px 0}h2{font-size:21px;margin:0 0 12px}section{margin:16px 0;padding:22px;border:1px solid #d4e0d8;border-radius:14px;background:white}label{display:block;margin:12px 0;font-weight:600}input,select,textarea{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #adc9b6;border-radius:7px;background:#e6f4e9;font:inherit}button{background:#1d6045;color:white;border:0;border-radius:7px;padding:9px 16px;font:inherit;cursor:pointer}a{color:#1d6045}output{display:block;font-weight:600}button:disabled{opacity:.6}
 summary{font-size:20px;font-weight:700;cursor:pointer}.plain-list{padding-left:1.7rem}.plain-list li{padding:4px;overflow-wrap:anywhere}</style></head><body><main><a href="/">← 방문신청 준비</a><h1>공용 명부 관리</h1>
-<section id="login"><form id="auth"><label>관리자 암호<input id="admin" type="password" required autocomplete="off"></label><button>관리자 화면 열기</button></form></section>
+<output id="notice" role="status"></output><section id="login"><form id="auth"><label>관리자 암호<input id="admin" type="password" required autocomplete="off"></label><button>관리자 화면 열기</button></form></section>
 <div id="manage" hidden><button type="button" id="logout">관리 종료</button>
-<section><h2>명부 등록</h2><form id="register"><label>등록 방법<select name="mode"><option value="create">새 빈 명부 만들기</option><option value="link">기존 명부를 목록에 연결</option></select></label>
+<section><h2>명부 등록</h2><form id="register"><label>등록 방법<select name="mode"><option value="create">새 빈 명부 만들기</option><option value="link">기존 명부 불러오기 · 복사 또는 연결</option></select></label>
 <label id="existingChoice" hidden>불러올 명부<select name="existing" disabled required></select></label><div id="newFields"><p> 명부 이름과 설명은 사이트 방문자에게 공개됩니다. 개인정보는 입력하지 마세요.</p>
-<label>명부 이름<input name="name" maxlength="80" placeholder="밀양공장 리스트" required></label><label>설명<textarea name="description" maxlength="240" placeholder="밀양공장 방문 업무용" required></textarea></label><label>마지막 보관일 (회사 승인 기준)<input name="expires" type="date" required></label></div><label id="legacyExpiry" hidden>기존 명부의 마지막 보관일 (회사 승인 기준)<input name="legacyExpires" type="date" required disabled></label><label>명부 암호<input name="secret" type="password" autocomplete="off" required></label><button id="registerButton">명부 생성</button></form><div id="loadedBook" hidden><h3 id="loadedTitle"></h3><p id="loadedCounts"></p><ol class="plain-list" id="loadedGuests"></ol></div></section>
+<label>명부 이름<input name="name" maxlength="80" placeholder="밀양공장 리스트" required></label><label>설명<textarea name="description" maxlength="240" placeholder="밀양공장 방문 업무용" required></textarea></label><label>마지막 보관일 (회사 승인 기준)<input name="expires" type="date" required></label></div><label id="legacyExpiry" hidden>기존 명부의 마지막 보관일 (회사 승인 기준)<input name="legacyExpires" type="date" required disabled></label><label>명부 암호<input name="secret" type="password" autocomplete="off" required></label><button id="registerButton">명부 생성</button></form><div id="loadedBook" hidden><h3 id="loadedTitle"></h3><p id="loadedCounts"></p><button type="button" id="copyStart">복사본 편집</button>
+<ol class="plain-list" id="loadedGuests"></ol>
+<div id="copyArea" hidden><h3>새 명부에 넣을 정보</h3>
+<p>아래에서 피방문자와 방문객을 추가하거나 수정하고 각 항목을 저장하세요. 원본은 그대로 보존됩니다.</p>
+<div id="copyFrame"></div>
+<form id="copyForm"><h3>새 명부 등록</h3><p>이름과 설명은 공개됩니다. 개인정보를 입력하지 마세요.</p>
+<label>새 명부 이름<input name="name" required maxlength="80"></label>
+<label>설명<textarea name="description" maxlength="240" required></textarea></label>
+<label>새 명부 암호<input name="secret" type="password" autocomplete="new-password" required></label>
+<label>마지막 보관일<input type="date" name="expires" required></label>
+<button>새 명부 생성</button><button type="button" id="copyCancel">복사 취소</button></form></div></div></section>
 <section><details><summary>이름과 설명 수정</summary><form id="edit"><label>등록된 명부<select name="book" required></select></label><label>명부 이름<input name="name" required maxlength="80"></label><label>설명<textarea name="description" required maxlength="240"></textarea></label><p id="editComparison" role="status" hidden style="white-space:pre-wrap"></p><button>변경 저장</button></form></details></section>
 <section><details><summary>암호 교체 · 보관기간 · 폐기</summary>
 <form id="maintenance"><label>관리할 명부<select name="book" required></select></label>
@@ -15,4 +25,4 @@ summary{font-size:20px;font-weight:700;cursor:pointer}.plain-list{padding-left:1
 <div id="rotateFields"><label>현재 명부 암호<input type="password" name="oldSecret" autocomplete="off" required></label><label>새 명부 암호<input type="password" name="nextSecret" autocomplete="new-password" required></label><label>새 암호 확인<input type="password" name="verify" autocomplete="new-password" required></label></div>
 <label id="expiryField" hidden>마지막 보관일 (한국 날짜, 당일까지 열기 가능)<input type="date" name="expiry" disabled></label>
 <p id="maintenanceHint"></p><button>선택한 작업 적용</button></form></details></section></div>
-<output id="notice" role="status"></output></main><script src="/directory-client.js"></script><script src="/admin.js"></script></body></html>
+</main><script src="/directory-client.js"></script><script src="/admin.js"></script></body></html>
