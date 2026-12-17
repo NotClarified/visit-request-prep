@@ -19,6 +19,10 @@ fieldset{border:1px solid var(--line);border-radius:8px;margin:12px 0 0;padding:
 output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-radius:8px;padding:12px}.status{min-height:1.55em}.error{color:#962e22}
 [hidden]{display:none!important}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #2c8162;outline-offset:2px}
 #publishDirectory.save-highlight{outline:3px solid #a04b0b;outline-offset:4px;background:#fff1d6;color:#713500}
+#pendingSaveBar{position:sticky;bottom:0;z-index:10;background:#fff5dd;border-top:1px solid #d9b969;color:#573800;padding:10px 18px calc(10px + env(safe-area-inset-bottom))}
+.pending-save-inner{max-width:1044px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap}
+#pendingSaveHelp{display:block}
+#saveFromBar:disabled{opacity:.6;cursor:default}
 #selected{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}
 /* 검증을 요청한 뒤에만 해당 입력칸과 안내 문구를 강조합니다. */
 .request-invalid{outline:2px solid #b42318;outline-offset:1px;scroll-margin-block:24px}
@@ -121,6 +125,12 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 
 </section>
 </main>
+<aside id="pendingSaveBar" aria-label="공유 명부 저장" hidden>
+  <div class="pending-save-inner">
+    <div><strong>저장하지 않은 변경사항이 있습니다</strong><small id="pendingSaveHelp" role="status" hidden></small></div>
+    <button type="button" id="saveFromBar" class="primary">변경 저장</button>
+  </div>
+</aside>
 <template id="itemTemplate"><div class="item"><div class="grid">
 <label>구분 <select name="category"><option>노트북(PC)</option><option>USB</option><option>기타</option></select></label>
 <label>품명(모델명) <input name="model" required></label>
@@ -204,6 +214,7 @@ if(location.hostname==='notclarified.github.io'){
 
 function updateDirectoryState() {
   const pending = directory.saved !== db;
+  updatePendingSaveBar();
   if(!directory.busy&&(pending||!directory.loaded)&&!byId('saveStatus').classList.contains('error'))byId('saveStatus').textContent='';
   const choice=byId('bookChoice');choice.disabled=directory.busy;
   password.disabled=directory.busy||!choice.value;
@@ -257,6 +268,38 @@ function hostFields(){return JSON.stringify([...new FormData(hostForm)]);}
 const emptyHostFields=hostFields();
 let hostBaseline=emptyHostFields;
 function unsavedChanges(){return db!==directory.saved||guestFields()!==guestBaseline||hostFields()!==hostBaseline;}
+function updatePendingSaveBar(){
+  const bar=byId('pendingSaveBar'),help=byId('pendingSaveHelp'),button=byId('saveFromBar');
+  bar.hidden=window!==window.top||!directory.loaded||!unsavedChanges();
+  const status=byId('saveStatus');
+  const saving=directory.busy&&status.textContent==='저장 중…';
+  const draft=guestFields()!==guestBaseline||hostFields()!==hostBaseline;
+  help.textContent=saving?'저장 중…':status.classList.contains('error')&&status.textContent
+    ?status.textContent:draft?'작성 중인 방문객이나 피방문자 입력을 먼저 저장하세요.':'';
+  help.classList.toggle('error',!saving&&status.classList.contains('error')&&Boolean(status.textContent));
+  help.hidden=!help.textContent;
+  button.disabled=directory.busy;
+}
+for(const form of [guestForm,hostForm]){
+  form.addEventListener('input',updatePendingSaveBar);
+  form.addEventListener('change',updatePendingSaveBar);
+  // 초기화 이벤트는 입력값이 실제로 돌아가기 전에 전달됩니다.
+  form.addEventListener('reset',()=>setTimeout(updatePendingSaveBar,0));
+}
+byId('saveFromBar').onclick=()=>{
+  const draftForm=guestFields()!==guestBaseline?guestForm:hostFields()!==hostBaseline?hostForm:null;
+  if(draftForm){
+    const saveField=draftForm.querySelector('button[type=submit]');
+    saveField.scrollIntoView({block:'center'});
+    saveField.focus({preventScroll:true});
+    return;
+  }
+  if(!applicationBookMatches()){
+    byId('bookChoice').value=activeList||'legacy';
+    byId('bookChoice').dispatchEvent(new Event('change'));
+  }
+  byId('publishDirectory').click();
+};
 function discardChanges() {
   return !unsavedChanges() || confirm('저장하지 않은 명부 변경을 버릴까요?');
 }
