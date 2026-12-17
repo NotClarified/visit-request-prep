@@ -18,6 +18,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;margin:12px 0 0;padding:
 .item{border-bottom:1px solid var(--line);padding:8px 0}
 output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-radius:8px;padding:12px}.status{min-height:1.55em}.error{color:#962e22}
 [hidden]{display:none!important}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #2c8162;outline-offset:2px}
+#publishDirectory.save-highlight{outline:3px solid #a04b0b;outline-offset:4px;background:#fff1d6;color:#713500}
 #selected{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}
 /* 검증을 요청한 뒤에만 해당 입력칸과 안내 문구를 강조합니다. */
 .request-invalid{outline:2px solid #b42318;outline-offset:1px;scroll-margin-block:24px}
@@ -54,6 +55,11 @@ output{white-space:pre-wrap;display:block}.summary{background:#f2f7f3;border-rad
 <label>명부 암호 <input id="directoryPassword" disabled type="password" autocomplete="off" placeholder="공용 명부 암호 입력"></label>
 <div class="actions"><button id="openDirectory" class="primary">명부 열기</button><button id="createDirectory">명부 생성</button><button id="publishDirectory">변경 저장</button><button id="lockDirectory">명부 닫기</button><button id="migrateDirectory" hidden>이 브라우저의 기존 명부 가져오기</button><button id="eraseLegacy" hidden>이관을 확인한 이전 PC 사본 삭제</button></div>
 <output id="saveStatus" role="status" style="font-weight:700;margin-top:10px"></output><p id="directoryState" role="status"></p><small>명부 닫기는 이 화면의 정보와 암호만 지웁니다. 저장된 명부는 유지됩니다.</small>
+<dialog id="leaveDialog" aria-labelledby="leaveTitle">
+<h2 id="leaveTitle">수정사항이 있습니다.</h2>
+<p>페이지를 벗어날 경우 수정사항이 저장되지 않습니다.</p>
+<div class="actions"><button type="button" id="editBeforeLeaving" class="primary" autofocus>수정하기</button><button type="button" id="leaveWithoutSaving">나가기</button></div>
+</dialog>
 <dialog id="publishDialog" aria-labelledby="publishTitle">
 <form id="publishForm">
 <h2 id="publishTitle">명부 생성</h2>
@@ -176,6 +182,7 @@ function message(text, error = false) {
 const directory = {loaded:false, saved:db, busy:false, sha:null, key:null, salt:null};
 const password = byId('directoryPassword');
 const publishDialog = byId('publishDialog');
+let bookOpenError='';
 const publishError = byId('publishError');
 // 암호에서 파생한 인증값은 저장 인증에 사용하고 현재 탭 메모리에만 둡니다.
 let directoryPassword = '';
@@ -207,8 +214,11 @@ function updateDirectoryState() {
   // 확인과 실행은 클릭할 수 있게 두고, 명부가 준비되지 않았으면 해당 버튼 옆에 이유를 표시합니다.
   for(const section of document.querySelectorAll('main > section:not(#sharedDirectory)')) section.inert=directory.busy;
   byId('confirmPublish').disabled = directory.busy;
-  byId('directoryState').textContent = pending ? (directory.loaded?'변경 저장을 눌러 수정 내용을 반영하세요.':'명부 생성을 눌러 현재 내용을 저장하세요.')
-    : directory.loaded ? (activeName||'기존 명부')+' 명부가 열려 있습니다.' : '열린 명부가 없습니다.';
+  const state=byId('directoryState');
+  state.classList.toggle('error',Boolean(bookOpenError));
+  if(byId('publishDirectory').disabled)byId('publishDirectory').classList.remove('save-highlight');
+  state.textContent = bookOpenError || (pending ? (directory.loaded?'변경 저장을 눌러 수정 내용을 반영하세요.':'명부 생성을 눌러 현재 내용을 저장하세요.')
+    : directory.loaded ? (activeName||'기존 명부')+' 명부가 열려 있습니다.' : '열린 명부가 없습니다.');
 }
 function save(next, description) {
   db = next;
@@ -288,6 +298,7 @@ async function loadCatalog(){
  updateDirectoryState();
 }
 byId('bookChoice').addEventListener('change',()=>{
+ bookOpenError='';
  const b=catalog.find(x=>x.listId===byId('bookChoice').value);
  byId('bookDescription').textContent=b?.description||'';
  if(directory.loaded&&byId('bookChoice').value!==(activeList||'legacy'))message('현재 열린 명부는 '+activeName+'입니다. 선택한 명부의 암호를 입력하고 명부 열기를 누르세요.');
@@ -295,12 +306,28 @@ byId('bookChoice').addEventListener('change',()=>{
 });
 byId('openDirectory').addEventListener('click',operation(async () => {
   if (!discardChanges()) return;
+  bookOpenError='';
   const secret = getPassword();
   const choice=byId('bookChoice').value;
   const book=catalog.find(b=>b.listId===choice);
   if(!book&&choice!=='legacy')throw Error('명부를 먼저 선택하세요.');
   const token=await credential(secret,book?.mode==='named'?book.listId:'');
-  const record=await requestDirectory('open',token,book?{listId:book.listId}:{});
+  let record;
+  try{
+    record=await requestDirectory('open',token,book?{listId:book.listId}:{});
+  }catch(error){
+    // 선택한 명부가 사라진 경우에는 목록을 갱신하고 별도로 안내합니다.
+    if(error.status!==404||error.reason==='directory_gone')throw error;
+    if(book){
+      await loadCatalog();
+      if(!catalog.some(entry=>entry.listId===book.listId)){
+        bookOpenError='선택한 명부가 목록에서 사라졌습니다. 다른 명부를 선택하세요.';
+        return;
+      }
+    }
+    bookOpenError='명부 암호가 틀렸습니다.';
+    return;
+  }
 
 
   const result=await decrypt(record.ciphertext,secret);
@@ -344,6 +371,7 @@ byId('publishForm').addEventListener('submit',event => {
 });
 async function publishChanges(secret) {
   if (directory.busy) return;
+  bookOpenError='';
   const feedback=byId('saveStatus');
   feedback.className='';feedback.textContent='저장 중…';
   const snapshot=db,creating=secret!==null,application=Object.fromEntries(['site','hostChoice','start','end','purpose','gate'].map(id=>[id,byId(id).value]));
@@ -383,6 +411,7 @@ async function publishChanges(secret) {
 byId('lockDirectory').addEventListener('click',() => {
   if (directory.busy || !discardChanges()) return;
   byId('saveStatus').textContent='';
+  bookOpenError='';
   directoryPassword = '';activeList='';activeName='';byId('bookChoice').value='';byId('bookDescription').textContent='';
   Object.assign(directory,{loaded:false,sha:null,key:null,salt:null});
   password.value = '';
@@ -408,8 +437,48 @@ byId('migrateDirectory').addEventListener('click',() => {
     message('기존 목록을 불러왔습니다. 변경 저장을 눌러 공용 명부로 옮길 수 있습니다.');
   } catch { message('기존 브라우저 목록을 읽지 못했습니다.',true); }
 });
+// 페이지 링크로 나갈 때는 자체 안내를 사용하고, 탭 닫기 등은 브라우저에 맡깁니다.
+const leaveDialog=byId('leaveDialog');
+let leaveDestination='',leavingConfirmed=false;
+document.addEventListener('click',event=>{
+  if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+  if(window!==window.top||!directory.loaded||!unsavedChanges())return;
+  const link=event.target.closest?.('a[href]');
+  if(!link||link.hasAttribute('download')||!['','_self'].includes(link.target))return;
+  const target=new URL(link.href);
+  if(!['http:','https:'].includes(target.protocol))return;
+  if(target.origin===location.origin&&target.pathname===location.pathname&&target.search===location.search&&target.hash)return;
+  event.preventDefault();
+  leaveDestination=target.href;
+  leaveDialog.showModal();
+});
+byId('editBeforeLeaving').onclick=()=>{
+  leaveDialog.close();
+  if(!applicationBookMatches()){
+    byId('bookChoice').value=activeList||'legacy';
+    byId('bookChoice').dispatchEvent(new Event('change'));
+  }
+  const saveButton=byId('publishDirectory');
+  if(!saveButton.disabled){
+    saveButton.classList.add('save-highlight');
+    saveButton.scrollIntoView({block:'center'});
+    saveButton.focus({preventScroll:true});
+  }else{
+    // 방문객·피방문자 입력 중인 내용은 해당 양식에서 먼저 저장해야 합니다.
+    const form=guestFields()!==guestBaseline?guestForm:hostForm;
+    const action=form.querySelector('button[type=submit]');
+    action.scrollIntoView({block:'center'});action.focus({preventScroll:true});
+    message('작성 중인 항목을 먼저 저장한 뒤 공유 명부의 변경 저장을 눌러 주세요.');
+  }
+};
+byId('leaveWithoutSaving').onclick=()=>{
+  leavingConfirmed=true;
+  leaveDialog.close();
+  location.assign(leaveDestination);
+};
+window.addEventListener('pageshow',()=>{leavingConfirmed=false;});
 window.addEventListener('beforeunload',event => {
-  if (window!==window.top||!unsavedChanges()) return;
+  if (leavingConfirmed||window!==window.top||!unsavedChanges()) return;
   event.preventDefault();
   event.returnValue = '';
 });
@@ -762,12 +831,19 @@ guestForm.addEventListener('submit', event => {
   guestForm.reset();
   renderGuests();
 });
+// 저장 목록과 이번 방문 목록에서 같은 형식으로 표시합니다.
+function guestSummary(guest){
+  const fields=[guest.person,guest.birth,guest.phone||'—',guest.note||'—'];
+  const items=(guest.items||[]).map(item=>item.model+(item.quantity?' '+item.quantity+'개':''));
+  if(items.length)fields.push('보안물품 '+items.join(', '));
+  return fields.join(' / ');
+}
 function renderGuests() {
   const active = db.guests.filter(guest => selected.has(guest.id));
   byId('guestCount').textContent = '(' + active.length + '명)';
   // 복사할 때도 방문객 사이의 줄바꿈을 유지합니다.
   byId('selected').textContent=active.length
-    ? active.map(g=>[g.person,g.birth,g.note||'—'].join(' / ')).join('\n')
+    ? active.map(guestSummary).join('\n')
     : 'O로 선택한 방문객이 없습니다.';
   byId('guests').replaceChildren();
   for (const guest of db.guests) {
@@ -780,7 +856,7 @@ function renderGuests() {
     choice.dataset.selection = guest.id;
     choice.setAttribute('aria-pressed', String(included));
     choice.setAttribute('aria-label', guest.person + (included ? ' 이번 방문에서 제외' : ' 이번 방문에 포함'));
-    byId('guests').append(row([guest.person,guest.birth,guest.note||'—'].join(' / '), guest.nationality, choice,
+    byId('guests').append(row(guestSummary(guest), guest.nationality, choice,
       button('수정', () => editGuest(guest)),
       button('삭제', () => {
         if (!confirm(guest.person + ' 방문객을 삭제할까요?')) return;
